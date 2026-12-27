@@ -30,7 +30,7 @@
                     <Image Source="Assets/app-icon.png" Width="40" Height="40" Margin="0,0,14,0"/>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="SLT Desktop Control Remote" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
-                        <TextBlock Text="Controle este PC pelo celular na mesma rede local · Criptografia ECDH + AES-256-GCM · v1.0.0" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
+                        <TextBlock Text="Controle este PC pelo celular na mesma rede local · Criptografia ECDH + AES-256-GCM · v1.0.1" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
                     </StackPanel>
                 </StackPanel>
             </DockPanel>
