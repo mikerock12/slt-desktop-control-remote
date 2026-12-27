@@ -1,0 +1,46 @@
+name: CI — Windows & Android
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  windows-build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Windows Core & Protocol Unit Tests
+        run: dotnet test windows/SltDesktopControlRemote.Tests/SltDesktopControlRemote.Tests.csproj -c Release --verbosity normal
+
+      - name: Build Windows Host (.exe)
+        run: dotnet build windows/SltDesktopControlRemote.Host/SltDesktopControlRemote.Host.csproj -c Release
+
+  android-build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android Unit Tests & Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon
