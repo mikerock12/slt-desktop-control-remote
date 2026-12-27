@@ -10,9 +10,9 @@
     <RootNamespace>SltDesktopControlRemote.Host</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
-    <FileVersion>1.0.0.0</FileVersion>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <Version>1.0.1</Version>
+    <FileVersion>1.0.1.0</FileVersion>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
     <Product>SLT Desktop Control Remote</Product>
     <Company>Smells Like Tech</Company>
     <Copyright>© 2026 Smells Like Tech</Copyright>

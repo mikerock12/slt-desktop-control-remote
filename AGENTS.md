@@ -48,4 +48,5 @@ python scripts\generate_icons.py
 
 ## Registro de entregas
 
+- **26/12/2026 — Correção v1.0.1 (Antigravity)**: corrigido bug de serialização no cliente Android (`ProtocolConstants.json` com `encodeDefaults = false` omitia o campo `"type": "hello_client"` do `HelloClientMessage`, fazendo o servidor Windows responder `"Mensagem de autenticação inválida."` mesmo com a senha correta). Ativados `encodeDefaults = true` e `explicitNulls = false`, adicionado teste de regressão Kotlin e validada conexão real ponta a ponta C# Windows Host ↔ Kotlin Android Client sobre TCP com ECDH P-256 + PBKDF2 + AES-256-GCM + vídeo cifrado.
 - **26/12/2026 — Entrega inicial v1.0.0 (Antigravity)**: criados servidor Windows WPF (`.exe` portátil x64), app Android Compose (`.apk` assinado), protocolo LAN criptografado (ECDH P-256 + PBKDF2 + AES-256-GCM), leitor QR CameraX+ZXing, zoom/tela cheia/rotação, mouse touch direto e trackpad, teclado virtual automático via detecção Win32 Caret + UI Automation + cursor I-Beam, testes automatizados C# e Kotlin, CI GitHub Actions, release `v1.0.0`, página no portal SLT, destaque no perfil GitHub e backup no Google Drive.

@@ -105,7 +105,7 @@ fun HomeScreen(
                     color = SltColors.TextPrimary
                 )
                 Text(
-                    text = "Smells Like Tech · Rede local criptografada · v1.0.0",
+                    text = "Smells Like Tech · Rede local criptografada · v1.0.1",
                     style = MaterialTheme.typography.bodySmall,
                     color = SltColors.TextSecondary
                 )

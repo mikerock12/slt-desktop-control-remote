@@ -1,11 +1,21 @@
 package br.com.smellsliketech.desktopcontrolremote
 
+import br.com.smellsliketech.desktopcontrolremote.protocol.AuthResponseMessage
 import br.com.smellsliketech.desktopcontrolremote.protocol.ControlMessage
 import br.com.smellsliketech.desktopcontrolremote.protocol.EncryptedChannel
 import br.com.smellsliketech.desktopcontrolremote.protocol.FrameCodec
+import br.com.smellsliketech.desktopcontrolremote.protocol.HelloClientMessage
+import br.com.smellsliketech.desktopcontrolremote.protocol.HelloServerMessage
 import br.com.smellsliketech.desktopcontrolremote.protocol.PasswordPolicy
 import br.com.smellsliketech.desktopcontrolremote.protocol.ProtocolConstants
 import br.com.smellsliketech.desktopcontrolremote.protocol.SessionCrypto
+import kotlinx.serialization.encodeToString
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.Socket
+import java.util.Base64
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,6 +112,98 @@ class ProtocolCryptoTest {
         val tr = SessionCrypto.buildTranscript("deadbeef00112233", ns, nc, "HOSTPUB".toByteArray(), "CLIPUB".toByteArray())
         assertEquals("0bccaed05b4d21d97c56f5fddc7fec1b4e9af2f45de4af8e73aea6ac658038a9", SessionCrypto.computeClientProof(pwKey, tr).toHex())
         assertEquals("0f0a4736bc3c1721f5dfd50b6bfd2b61a5cbd3edc1344dbafc347af76b30c88f", SessionCrypto.computeServerProof(pwKey, tr).toHex())
+    }
+
+    @Test
+    fun helloClientSerialization_alwaysIncludesTypeAndControlOmitsNulls() {
+        val helloJson = ProtocolConstants.json.encodeToString(
+            HelloClientMessage(
+                clientPubKey = "PUB",
+                nonceC = "NONCE",
+                authProof = "PROOF",
+                deviceName = "POCO X7 Pro"
+            )
+        )
+        assertTrue("hello_client JSON must include explicit type field: $helloJson", helloJson.contains("\"type\":\"hello_client\""))
+        assertTrue(helloJson.contains("\"deviceName\":\"POCO X7 Pro\""))
+
+        val ctrlJson = ProtocolConstants.json.encodeToString(ControlMessage(t = "mc", b = 0, c = 1, x = 0.5, y = 0.5))
+        assertTrue(ctrlJson.contains("\"t\":\"mc\""))
+        assertFalse("ControlMessage must omit null fields: $ctrlJson", ctrlJson.contains("null"))
+    }
+
+    @Test
+    fun liveCrossRuntimeInterop_whenHostEnvProvided() {
+        val portStr = System.getenv("SLT_LIVE_PORT") ?: return
+        val password = System.getenv("SLT_LIVE_PWD") ?: return
+        val expectedFp = System.getenv("SLT_LIVE_FP") ?: return
+        val port = portStr.toInt()
+
+        Socket("127.0.0.1", port).use { sock ->
+            sock.soTimeout = 10_000
+            val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+            val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+
+            val helloBytes = FrameCodec.readFrame(input)!!
+            val hello = ProtocolConstants.json.decodeFromString<HelloServerMessage>(helloBytes.decodeToString())
+            assertEquals("hello_server", hello.type)
+
+            val b64Dec = Base64.getDecoder()
+            val b64Enc = Base64.getEncoder()
+            val hostPub = b64Dec.decode(hello.hostPubKey)
+            assertEquals(expectedFp.lowercase(), SessionCrypto.computeFingerprintHex(hostPub))
+
+            val nonceS = b64Dec.decode(hello.nonceS)
+            val salt = b64Dec.decode(hello.salt)
+            val clientKp = SessionCrypto.generateEphemeralP256KeyPair()
+            val clientPub = clientKp.public.encoded
+            val nonceC = SessionCrypto.randomBytes(32)
+
+            val pwKey = SessionCrypto.derivePasswordKey(password, salt, hello.iterations)
+            val transcript = SessionCrypto.buildTranscript(hello.sid, nonceS, nonceC, hostPub, clientPub)
+            val clientProof = SessionCrypto.computeClientProof(pwKey, transcript)
+
+            val hc = HelloClientMessage(
+                clientPubKey = b64Enc.encodeToString(clientPub),
+                nonceC = b64Enc.encodeToString(nonceC),
+                authProof = b64Enc.encodeToString(clientProof),
+                deviceName = "LiveKotlinInterop"
+            )
+            FrameCodec.writeFrame(output, ProtocolConstants.json.encodeToString(hc).toByteArray(Charsets.UTF_8))
+
+            val respBytes = FrameCodec.readFrame(input)!!
+            val resp = ProtocolConstants.json.decodeFromString<AuthResponseMessage>(respBytes.decodeToString())
+            assertEquals("Expected auth_ok from C# host, got: ${resp.type} ${resp.message}", "auth_ok", resp.type)
+
+            val expectedServerProof = SessionCrypto.computeServerProof(pwKey, transcript)
+            assertTrue(SessionCrypto.constantTimeEquals(expectedServerProof, b64Dec.decode(resp.serverProof!!)))
+
+            val rawShared = SessionCrypto.deriveRawSharedSecret(clientKp, hostPub)
+            val keys = SessionCrypto.deriveSessionKeys(rawShared, nonceS, nonceC)
+            val chan = EncryptedChannel(keys.clientToServerKey, SessionCrypto.C2S_NONCE_PREFIX, keys.serverToClientKey, SessionCrypto.S2C_NONCE_PREFIX)
+
+            // Send encrypted ping and verify decrypted video frame + pong from real C# host!
+            FrameCodec.writeFrame(output, chan.encrypt(FrameCodec.encodeJsonControl(ControlMessage(t = "ping", ts = 98765L))))
+
+            var gotVideo = false
+            var gotPong = false
+            val deadline = System.currentTimeMillis() + 8_000
+            while ((!gotVideo || !gotPong) && System.currentTimeMillis() < deadline) {
+                val enc = FrameCodec.readFrame(input)!!
+                val plain = chan.decrypt(enc)
+                if (plain[0] == ProtocolConstants.MSG_TYPE_VIDEO_FRAME) {
+                    val pkt = FrameCodec.decodeVideoFrame(plain)
+                    assertNotNull(pkt)
+                    assertTrue(pkt!!.jpegBytes.size > 2)
+                    gotVideo = true
+                } else if (plain[0] == ProtocolConstants.MSG_TYPE_JSON_CONTROL) {
+                    val ctrl = ProtocolConstants.json.decodeFromString<ControlMessage>(String(plain, 1, plain.size - 1, Charsets.UTF_8))
+                    if (ctrl.t == "pong" && ctrl.ts == 98765L) gotPong = true
+                }
+            }
+            assertTrue("Must receive encrypted video frame from C# host", gotVideo)
+            assertTrue("Must receive encrypted pong from C# host", gotPong)
+        }
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }

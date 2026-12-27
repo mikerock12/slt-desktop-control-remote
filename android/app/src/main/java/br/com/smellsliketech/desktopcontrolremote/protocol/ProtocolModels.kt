@@ -1,5 +1,6 @@
 package br.com.smellsliketech.desktopcontrolremote.protocol
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -20,9 +21,11 @@ object ProtocolConstants {
     const val VIDEO_FLAG_CURSOR_VISIBLE: Int = 0x02
     const val VIDEO_HEADER_SIZE = 15
 
+    @OptIn(ExperimentalSerializationApi::class)
     val json = Json {
         ignoreUnknownKeys = true
-        encodeDefaults = false
+        encodeDefaults = true
+        explicitNulls = false
     }
 }
 

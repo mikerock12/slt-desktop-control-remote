@@ -1,7 +1,8 @@
 # Contexto do Projeto — SLT Desktop Control Remote
 
-## Resumo atual (26/12/2026 — v1.0.0)
+## Resumo atual (26/12/2026 — v1.0.1)
 
+- **Correção v1.0.1**: resolvido erro `"Mensagem de autenticação inválida."` no celular ao conectar com senha correta — `kotlinx.serialization` omitia `"type": "hello_client"` quando `encodeDefaults = false`. Corrigido para `encodeDefaults = true` + `explicitNulls = false`, com teste de regressão e validação real de handshake/ECDH/AES-GCM C# Host ↔ Kotlin Client.
 - **Nome oficial**: SLT Desktop Control Remote
 - **Repositório público**: `https://github.com/mikerock12/slt-desktop-control-remote`
 - **Pasta local canônica**: `D:\PROJETOS\SLT-Desktop-Control-Remote`
