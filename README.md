@@ -1,0 +1,70 @@
+# SLT Desktop Control Remote
+
+Controle o seu PC Windows em tempo real pelo celular Android **na mesma rede Wi-Fi (LAN)** — com leitura de QR Code, senha forte obrigatória de 12 caracteres, criptografia ponta a ponta na rede local, zoom, tela cheia, mouse touch preciso e teclado virtual automático.
+
+Desenvolvido por **Maicon Nunes — Smells Like Tech**.
+
+> Página oficial de downloads no portal: [softwares.smellsliketech.com.br/apps/desktop-control-remote/](https://softwares.smellsliketech.com.br/apps/desktop-control-remote/)
+
+---
+
+## Prévia do Servidor Windows
+
+![Tela do servidor Windows SLT Desktop Control Remote](docs/windows-host-preview.png)
+
+---
+
+## Recursos principais
+
+- **Pareamento rápido por QR Code**: abra o `.exe` no PC, crie uma senha forte de 12 caracteres e escaneie o QR Code no app Android.
+- **Senha forte obrigatória de 12 caracteres**: exige exatamente 12 caracteres contendo letras maiúsculas, minúsculas, números e caracteres especiais (com gerador de 1 clique no Windows e validação em tempo real). A senha **nunca** é embutida no QR Code.
+- **Segurança na rede local**:
+  - Troca de chaves efêmera **ECDH P-256** com verificação da impressão digital **SHA-256** do host pelo QR Code (proteção contra MITM).
+  - Autenticação mútua por **PBKDF2-HMAC-SHA256** (100.000 iterações) + **HMAC-SHA256**.
+  - Tráfego inteiro (vídeo, mouse e teclado) cifrado com **AES-256-GCM** e contadores anti-replay.
+  - Bloqueio automático de 30 segundos após 5 tentativas de senha incorretas.
+- **Tela em tempo real com zoom e tela cheia**:
+  - Transmissão fluida com cursor real do Windows (seta, mão, cursor de texto I-Beam).
+  - Zoom por gesto de pinça até **5x** (ou botões `-` / `100%` / `+`), modo **tela cheia imersiva**, rotação de tela, troca de monitor (multi-monitor) e 3 perfis de qualidade/FPS.
+- **Mouse no touch screen**:
+  - **Modo Toque Direto**: toque para clicar exatamente no ponto da tela, toque duplo para duplo clique, toque longo para clique direito (com resposta tátil), rolagem com 2 dedos e modo arrastar para selecionar texto ou mover janelas.
+  - **Modo Trackpad**: alterne com 1 toque na barra flutuante para usar a tela do celular como touchpad com aceleração.
+- **Teclado virtual automático**:
+  - Quando você clica em um campo de digitação no PC, o servidor detecta o foco (via Win32 Caret + Windows UI Automation + cursor I-Beam) e abre automaticamente o teclado do celular.
+  - Suporte completo a acentos em português (`ç`, `ã`, `é`, `ô`) via injeção Unicode + barra de teclas especiais (`Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, `Win`, `Copiar`, `Colar`, `Desfazer`, `Alt+Tab`, setas e `Del`).
+
+---
+
+## Como usar
+
+1. Baixe `SLT-Desktop-Control-Remote-Windows-1.0.0.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.0.0.apk` no celular Android (8.0+).
+2. Conecte o PC e o celular na **mesma rede local (Wi-Fi / cabo no mesmo roteador)**.
+3. No PC, abra o executável, crie uma senha de **12 caracteres** (maiúsculas, minúsculas, números e especiais) e clique em **Iniciar Servidor e Gerar QR Code**. *(Se o Firewall do Windows bloquear a conexão local, use o botão **Firewall LAN** no app.)*
+4. No celular, toque em **Escanear QR Code do PC**, aponte a câmera para o QR Code na tela do PC e digite a senha de 12 caracteres.
+5. Pronto: controle o computador em tempo real pelo celular!
+
+---
+
+## Compilando a partir do código-fonte
+
+### Requisitos
+- **Windows Host**: .NET 10 SDK (`win-x64`)
+- **Android Client**: JDK 17 + Android SDK (API 36)
+
+### Build e testes Windows
+```powershell
+dotnet test windows\SltDesktopControlRemote.Tests\SltDesktopControlRemote.Tests.csproj -c Release
+dotnet publish windows\SltDesktopControlRemote.Host\SltDesktopControlRemote.Host.csproj -c Release -r win-x64 --self-contained true -o dist\win-x64
+```
+
+### Build e testes Android
+```powershell
+cd android
+.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+```
+
+---
+
+## Licença
+
+MIT — © 2026 Maicon Nunes / Smells Like Tech.

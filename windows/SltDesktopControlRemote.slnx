@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="SltDesktopControlRemote.Core/SltDesktopControlRemote.Core.csproj" />
+  <Project Path="SltDesktopControlRemote.Host/SltDesktopControlRemote.Host.csproj" />
+  <Project Path="SltDesktopControlRemote.Tests/SltDesktopControlRemote.Tests.csproj" />
+</Solution>
