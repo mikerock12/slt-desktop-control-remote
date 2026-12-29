@@ -16,15 +16,21 @@ public partial class MainWindow : Window
     private readonly WindowsInputInjector _input;
     private readonly WindowsTextFocusDetector _focusDetector = new();
     private readonly string? _previewScreenshotPath;
+    private readonly HostSettings _settings;
+    private readonly TrayIconManager _tray;
 
     private RemoteHostServer? _server;
     private List<LanInterfaceInfo> _interfaces = [];
     private bool _isPasswordVisible;
     private bool _updatingPasswordSync;
+    private bool _forceClose;
+    private bool _isClosing;
 
-    public MainWindow(string? previewScreenshotPath = null)
+    public MainWindow(HostSettings settings, TrayIconManager tray, string? previewScreenshotPath = null)
     {
         InitializeComponent();
+        _settings = settings;
+        _tray = tray;
         _previewScreenshotPath = previewScreenshotPath;
         _input = new WindowsInputInjector(_capturer);
 
@@ -52,14 +58,44 @@ public partial class MainWindow : Window
             StartServerInternal();
             await Task.Delay(500);
             SaveWindowScreenshot(_previewScreenshotPath);
-            await StopServerInternalAsync();
-            Close();
+            await CloseAndStopServerAsync();
+            System.Windows.Application.Current.Shutdown();
+            return;
+        }
+
+        PortTextBox.Text = _settings.Port.ToString();
+        var savedPassword = _settings.LoadPassword();
+        if (PasswordPolicy.Validate(savedPassword ?? string.Empty).IsValid)
+        {
+            SetPasswordText(savedPassword!);
+            AddLog("Senha protegida recuperada. Iniciando o servidor com a mesma senha.");
+            StartServerInternal();
         }
     }
 
     private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (_forceClose) return;
+        if (_previewScreenshotPath is null && _settings.MinimizeToTray)
+        {
+            e.Cancel = true;
+            Hide();
+            _tray.NotifyMinimized();
+            return;
+        }
+
+        e.Cancel = true;
+        if (_isClosing) return;
+        _isClosing = true;
+        await CloseAndStopServerAsync();
+        System.Windows.Application.Current.Shutdown();
+    }
+
+    public async Task CloseAndStopServerAsync()
+    {
+        _forceClose = true;
         await StopServerInternalAsync();
+        Close();
     }
 
     private string CurrentPassword =>
@@ -230,7 +266,8 @@ public partial class MainWindow : Window
 
         try
         {
-            var server = new RemoteHostServer(pwd, _capturer, _input, _focusDetector);
+            var savedIdentity = _previewScreenshotPath is null ? _settings.LoadIdentity() : null;
+            var server = new RemoteHostServer(pwd, _capturer, _input, _focusDetector, identityPrivateKey: savedIdentity);
             server.Log += msg => Dispatcher.Invoke(() => AddLog(msg));
             server.ClientChanged += info => Dispatcher.Invoke(() => UpdateClientUi(info));
             server.StreamStatsUpdated += (fps, bytes) => Dispatcher.Invoke(() =>
@@ -245,6 +282,25 @@ public partial class MainWindow : Window
             var actualPort = server.Start(port);
             PortTextBox.Text = actualPort.ToString();
             _server = server;
+
+            if (_previewScreenshotPath is null)
+            {
+                _settings.Port = actualPort;
+                _settings.SavePassword(pwd);
+                if (savedIdentity is null)
+                {
+                    var privateKey = server.ExportIdentityPrivateKey();
+                    try
+                    {
+                        _settings.SaveIdentity(privateKey);
+                    }
+                    finally
+                    {
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(privateKey);
+                    }
+                }
+                _settings.Save();
+            }
 
             SetInputsLocked(true);
             StartStopBtn.Content = "Parar Servidor";
@@ -375,6 +431,23 @@ public partial class MainWindow : Window
             AddLog($"Firewall não alterado: {ex.Message}");
         }
     }
+
+    public void OpenSettings()
+    {
+        var dialog = new SettingsWindow(_settings);
+        if (IsVisible) dialog.Owner = this;
+        dialog.ShowDialog();
+    }
+
+    public void OpenAbout()
+    {
+        var dialog = new AboutWindow();
+        if (IsVisible) dialog.Owner = this;
+        dialog.ShowDialog();
+    }
+
+    private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettings();
+    private void AboutBtn_Click(object sender, RoutedEventArgs e) => OpenAbout();
 
     private void AddLog(string message)
     {

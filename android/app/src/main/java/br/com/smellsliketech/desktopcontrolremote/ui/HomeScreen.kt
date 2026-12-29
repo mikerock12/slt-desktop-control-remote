@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Visibility
@@ -61,11 +63,13 @@ import br.com.smellsliketech.desktopcontrolremote.protocol.ProtocolConstants
 @Composable
 fun HomeScreen(
     recentTargets: List<ConnectionTarget>,
+    hasBiometricCredential: (ConnectionTarget) -> Boolean,
     onScanQrClick: () -> Unit,
     onManualTargetSelected: (ConnectionTarget) -> Unit,
     onRecentSelected: (ConnectionTarget) -> Unit
 ) {
     var showManual by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
     var manualHost by remember { mutableStateOf("192.168.1.") }
     var manualPort by remember { mutableStateOf(ProtocolConstants.DEFAULT_PORT.toString()) }
 
@@ -80,6 +84,7 @@ fun HomeScreen(
     ) {
         // Brand Header
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -97,7 +102,7 @@ fun HomeScreen(
                     modifier = Modifier.size(28.dp)
                 )
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "SLT Desktop Control Remote",
                     style = MaterialTheme.typography.titleLarge,
@@ -105,10 +110,13 @@ fun HomeScreen(
                     color = SltColors.TextPrimary
                 )
                 Text(
-                    text = "Smells Like Tech · Rede local criptografada · v1.0.1",
+                    text = "Smells Like Tech · Rede local criptografada · v1.1.0",
                     style = MaterialTheme.typography.bodySmall,
                     color = SltColors.TextSecondary
                 )
+            }
+            IconButton(onClick = { showAbout = true }) {
+                Icon(Icons.Filled.Info, contentDescription = "Sobre e atualizações", tint = SltColors.TextSecondary)
             }
         }
 
@@ -143,7 +151,7 @@ fun HomeScreen(
                 )
 
                 Text(
-                    text = "1. Abra o SLT Desktop Control Remote (.exe) no PC e crie sua senha de 12 caracteres.\n2. Toque abaixo para escanear o QR Code da tela do PC.\n3. Digite a senha e controle mouse, zoom, tela cheia e teclado virtual automático.",
+                    text = "1. Instale e abra o SLT Desktop Control Remote no PC e crie sua senha de 12 caracteres.\n2. Toque abaixo para escanear o QR Code da tela do PC.\n3. Digite a senha e, se quiser, ative a digital para os próximos acessos.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SltColors.TextSecondary,
                     lineHeight = 20.sp
@@ -227,7 +235,7 @@ fun HomeScreen(
         // Recent Computers
         if (recentTargets.isNotEmpty()) {
             Text(
-                text = "COMPUTADORES RECENTES (SENHA NÃO É SALVA)",
+                text = "COMPUTADORES RECENTES",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = SltColors.TextSecondary
@@ -260,7 +268,15 @@ fun HomeScreen(
                                 color = SltColors.TextSecondary
                             )
                         }
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = SltColors.AccentOrange, modifier = Modifier.size(18.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (hasBiometricCredential(target)) {
+                                Text("Digital", fontSize = 11.sp, color = SltColors.OkGreen)
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Filled.Fingerprint, contentDescription = "Login com digital ativado", tint = SltColors.OkGreen, modifier = Modifier.size(20.dp))
+                            } else {
+                                Icon(Icons.Filled.Lock, contentDescription = "Senha necessária", tint = SltColors.AccentOrange, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -291,6 +307,10 @@ fun HomeScreen(
             }
         }
     }
+
+    if (showAbout) {
+        AboutDialog(onDismiss = { showAbout = false })
+    }
 }
 
 @Composable
@@ -298,7 +318,9 @@ fun PasswordPromptDialog(
     target: ConnectionTarget,
     isConnecting: Boolean,
     errorMessage: String?,
+    showBiometricButton: Boolean = false,
     onConnect: (String) -> Unit,
+    onBiometricClick: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var password by remember { mutableStateOf("") }
@@ -324,6 +346,17 @@ fun PasswordPromptDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showBiometricButton) {
+                    OutlinedButton(
+                        onClick = onBiometricClick,
+                        enabled = !isConnecting,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = SltColors.AccentOrange)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Entrar com digital", color = SltColors.TextPrimary)
+                    }
+                }
                 if (!target.expectedFingerprint.isNullOrBlank()) {
                     Text(
                         text = "SHA-256 verificado pelo QR: ${target.expectedFingerprint.take(16).uppercase()}…",
@@ -401,6 +434,38 @@ fun PasswordPromptDialog(
             TextButton(onClick = onDismiss, enabled = !isConnecting) {
                 Text("Cancelar", color = SltColors.TextSecondary)
             }
+        }
+    )
+}
+
+@Composable
+fun BiometricEnrollmentDialog(
+    targetName: String,
+    onEnable: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SltColors.BgCard,
+        titleContentColor = SltColors.TextPrimary,
+        textContentColor = SltColors.TextSecondary,
+        icon = {
+            Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = SltColors.AccentOrange)
+        },
+        title = { Text("Usar digital nos próximos acessos?", fontWeight = FontWeight.Bold) },
+        text = {
+            Text("Confirme sua digital para entrar em $targetName sem digitar a senha. Ela será cifrada e protegida pelo Android Keystore; o app nunca salva a senha em texto puro.")
+        },
+        confirmButton = {
+            Button(
+                onClick = onEnable,
+                colors = ButtonDefaults.buttonColors(containerColor = SltColors.AccentOrange, contentColor = SltColors.BgDeep)
+            ) {
+                Text("Ativar digital", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Agora não", color = SltColors.TextSecondary) }
         }
     )
 }
