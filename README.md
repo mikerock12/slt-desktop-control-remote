@@ -1,6 +1,6 @@
 # SLT Desktop Control Remote
 
-Controle o seu PC Windows em tempo real pelo celular Android **na mesma rede Wi-Fi (LAN)** — com leitura de QR Code, senha forte obrigatória de 12 caracteres, criptografia ponta a ponta na rede local, zoom, tela cheia, mouse touch preciso e teclado virtual automático.
+Controle o seu PC Windows em tempo real pelo celular Android **na mesma rede Wi-Fi (LAN)** — com leitura de QR Code, senha forte obrigatória de 12 caracteres, criptografia ponta a ponta na rede local, zoom, tela cheia, mouse touch preciso e teclado virtual sob demanda.
 
 Desenvolvido por **Maicon Nunes — Smells Like Tech**.
 
@@ -30,20 +30,21 @@ Desenvolvido por **Maicon Nunes — Smells Like Tech**.
   - Bloqueio automático de 30 segundos após 5 tentativas de senha incorretas.
 - **Tela em tempo real com zoom e tela cheia**:
   - Transmissão fluida com cursor real do Windows (seta, mão, cursor de texto I-Beam).
-  - Zoom por gesto de pinça até **5x** (ou botões `-` / `100%` / `+`), modo **tela cheia imersiva**, rotação de tela, troca de monitor (multi-monitor) e 3 perfis de qualidade/FPS.
-  - Em tela cheia, a barra superior se retrai automaticamente; arraste de cima para baixo para abri-la ou use o botão de retração no canto direito.
+  - Zoom por gesto de pinça até **5x** (ou botões `-` / `100%` / `+`), ajuste **Tela inteira** (padrão, exibe 100% do monitor sem cortes) ou **Preencher**, tela cheia imersiva, rotação de tela, troca de monitor (multi-monitor) e 3 perfis de qualidade/FPS.
+  - Em tela cheia, a barra superior se retrai automaticamente para **uma única linha fina**; toque nela ou arraste para baixo para abrir. A área da imagem do PC fica abaixo da barra, sem sobreposição.
+  - **Botão Girar tela sempre visível**: fixo fora da rolagem horizontal quando a barra está aberta e também presente no canto superior direito quando ela está retraída, alternando entre paisagem e retrato a cada toque.
 - **Mouse no touch screen**:
   - **Modo Toque Direto**: toque para clicar exatamente no ponto da tela, toque duplo para duplo clique, toque longo para clique direito (com resposta tátil), rolagem com 2 dedos e modo arrastar para selecionar texto ou mover janelas.
   - **Modo Trackpad**: alterne com 1 toque na barra flutuante para usar a tela do celular como touchpad com aceleração.
-- **Teclado virtual automático**:
-  - Quando você clica em um campo de digitação no PC, o servidor detecta o foco (via Win32 Caret + Windows UI Automation + cursor I-Beam) e abre automaticamente o teclado do celular.
+- **Teclado virtual manual (nunca abre sozinho)**:
+  - O teclado do celular abre **somente** quando você toca no botão de teclado da barra ou no botão semitransparente **Teclado** que aparece perto do cursor/campo de texto no PC (o foco de texto do Windows, via Win32 Caret + UI Automation + cursor I-Beam, apenas exibe esse atalho).
   - Suporte completo a acentos em português (`ç`, `ã`, `é`, `ô`) via injeção Unicode + barra de teclas especiais (`Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, `Win`, `Copiar`, `Colar`, `Desfazer`, `Alt+Tab`, setas e `Del`).
 
 ---
 
 ## Como usar
 
-1. Baixe `SLT-Desktop-Control-Remote-Windows-1.1.0.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.1.0.apk` no celular Android (8.0+).
+1. Baixe `SLT-Desktop-Control-Remote-Windows-1.1.1.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.1.1.apk` no celular Android (8.0+).
 2. Execute o instalador Windows e deixe marcada a opção de atalho na área de trabalho.
 3. Conecte o PC e o celular na **mesma rede local (Wi-Fi / cabo no mesmo roteador)**.
 4. No PC, crie uma senha de **12 caracteres** (maiúsculas, minúsculas, números e especiais) e clique em **Iniciar Servidor e Gerar QR Code**. Nas próximas aberturas, a mesma senha e o servidor serão recuperados automaticamente. *(Se o Firewall do Windows bloquear a conexão local, use o botão **Firewall LAN** no app.)*

@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.smellsliketech.desktopcontrolremote.BuildConfig
 import br.com.smellsliketech.desktopcontrolremote.protocol.ConnectionTarget
 import br.com.smellsliketech.desktopcontrolremote.protocol.PasswordPolicy
 import br.com.smellsliketech.desktopcontrolremote.protocol.ProtocolConstants
@@ -110,7 +111,7 @@ fun HomeScreen(
                     color = SltColors.TextPrimary
                 )
                 Text(
-                    text = "Smells Like Tech · Rede local criptografada · v1.1.0",
+                    text = "Smells Like Tech · Rede local criptografada · v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SltColors.TextSecondary
                 )
@@ -302,7 +303,7 @@ fun HomeScreen(
                 )
                 Text("• Tela em tempo real com zoom pinça (até 5x) e modo tela cheia", fontSize = 12.sp, color = SltColors.TextSecondary)
                 Text("• Mouse touch direto ou modo Trackpad, clique direito por toque longo e rolagem com 2 dedos", fontSize = 12.sp, color = SltColors.TextSecondary)
-                Text("• Teclado virtual abre automaticamente ao clicar em campos de texto no PC", fontSize = 12.sp, color = SltColors.TextSecondary)
+                Text("• Teclado virtual manual, abre só no botão, com atalho ao lado de campos de texto", fontSize = 12.sp, color = SltColors.TextSecondary)
                 Text("• Sessão criptografada ECDH P-256 + AES-256-GCM somente na rede local", fontSize = 12.sp, color = SltColors.TextSecondary)
             }
         }

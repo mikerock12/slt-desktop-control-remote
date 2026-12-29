@@ -1,13 +1,16 @@
 # Contexto do Projeto — SLT Desktop Control Remote
 
-## Resumo atual (29/12/2026 — v1.1.0)
+## Resumo atual (29/12/2026 — v1.1.1)
 
 - **Sessão Android persistente**: `RemoteSessionService` mantém o cliente ativo em primeiro plano ao alternar apps ou desligar a tela, com notificação, ação de desconexão, Wi-Fi lock e wake lock durante a sessão.
 - **Biometria opcional**: após acesso manual bem-sucedido, o app oferece login com `BIOMETRIC_STRONG`. A senha é cifrada com AES-GCM e chave Android Keystore que exige autenticação a cada uso; alterações de biometria invalidam a credencial.
 - **Windows instalável e persistente**: instalador Inno Setup por usuário com atalho na área de trabalho; senha e identidade P-256 do host protegidas por DPAPI `CurrentUser`, mantendo senha e impressão digital estáveis entre execuções. O servidor inicia automaticamente com a senha recuperada.
 - **Bandeja e configurações**: fechar a janela mantém o servidor ativo por padrão; o menu contextual da bandeja oferece Abrir, Configurações, Sobre e Sair. Uma configuração permite encerrar diretamente ao fechar.
 - **Sobre e atualização nos dois apps**: versão, empresa, portal e consulta sob demanda à release pública mais recente no GitHub.
-- **HUD Android em tela cheia**: retração automática, abertura por arraste de cima para baixo e botão de retração no canto direito.
+- **HUD Android em tela cheia (v1.1.1)**: a barra retrai automaticamente uma única vez (5 s após entrar na sessão) ou pelo botão Retrair, virando **uma única linha visual de 2 dp** dentro de uma faixa preta reservada de 32 dp acima da imagem do PC. Toque simples na linha ou arraste de cima para baixo reabre; se o usuário abrir a barra manualmente, ela não fecha sozinha (retração só pelo botão Retrair).
+- **Botão Girar tela sempre visível (v1.1.1)**: fica fixo fora da rolagem horizontal quando a barra está aberta e também presente em botão circular semitransparente no canto superior direito quando a barra está retraída. Alterna explicitamente `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` ↔ `SCREEN_ORIENTATION_SENSOR_PORTRAIT` (antes alternava `SENSOR_LANDSCAPE` ↔ `UNSPECIFIED`, que nem sempre girava).
+- **Tela do PC inteira e sem sobreposição (v1.1.1)**: `computeRemoteDisplayRect` (`ui/RemoteViewport.kt`) calcula o retângulo exibido dentro do viewport disponível abaixo da barra e acima do IME. O modo padrão **Tela inteira** (fit proporcional) mostra 100% do monitor sem corte; chip **Tela inteira** / **Preencher** alterna para recorte de preenchimento. Rotação e troca de monitor redefinem zoom/pan para 1x/0. A barra nunca fica sobre a imagem.
+- **Teclado Android somente manual (v1.1.1)**: nunca abre sozinho ao clicar em campos ou mudar de página no PC. Abre só por toque explícito no botão `Teclado virtual` da barra, no botão semitransparente **Teclado** exibido perto do cursor quando `frame.textFocused` é verdadeiro, ou em campos de senha/IP que o próprio usuário focar no app.
 - **Correção anterior v1.0.1**: resolvido erro `"Mensagem de autenticação inválida."` no celular ao conectar com senha correta — `kotlinx.serialization` omitia `"type": "hello_client"` quando `encodeDefaults = false`. Corrigido para `encodeDefaults = true` + `explicitNulls = false`, com teste de regressão e validação real de handshake/ECDH/AES-GCM C# Host ↔ Kotlin Client.
 - **Nome oficial**: SLT Desktop Control Remote
 - **Repositório público**: `https://github.com/mikerock12/slt-desktop-control-remote`
@@ -29,12 +32,15 @@
 - **Vídeo em tempo real (`0x01`)**: cabeçalho binário de 15 bytes (resolução da tela, resolução da imagem, posição normalizada do cursor, flags de foco de texto/visibilidade do cursor e ID do monitor) + payload JPEG capturado com `BitBlt` e cursor real do Windows desenhado via `DrawIconEx`.
 - **Controle e entrada (`0x02`)**: JSON UTF-8 cifrado com coordenadas normalizadas `[0.0, 1.0]` (independentes de DPI e zoom): movimento (`mm`), pressionar/soltar (`md`/`mu`), clique simples/duplo/direito (`mc`), rolagem vertical/horizontal (`ms`), texto Unicode (`txt` com suporte completo a acentos PT-BR via `KEYEVENTF_UNICODE`), teclas especiais (`key`), atalhos (`combo`), configuração de qualidade/FPS/monitor (`cfg`), foco de campo de texto (`focus`) e `ping`/`pong`.
 
-### 2. Detecção automática de campos de digitação (Windows → Android)
+### 2. Detecção de campos de digitação (Windows → Android) e teclado manual
 - `WindowsTextFocusDetector` combina três sinais em ordem:
   1. Win32 `GetGUIThreadInfo` (`hwndCaret` / `GUI_CARETBLINKING`) para campos nativos, bloco de notas e terminais;
   2. Windows UI Automation (`AutomationElement.FocusedElement`: `Edit`, `Document` editável, `ComboBox` editável com `ValuePattern` não somente-leitura) para navegadores, Electron, WPF e Office;
   3. Fallback pelo cursor ativo `IDC_IBEAM` (`GetCursorInfo`).
-- Quando um clique ou mudança de foco entra em campo editável, o host envia `{ "t": "focus", "editable": true }` e o Android aciona automaticamente `InputMethodManager.showSoftInput` no `RemoteImeEditText` oculto, abrindo o teclado virtual e a barra de teclas especiais (`Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, `Win`, `Copiar`, `Colar`, `Desfazer`, `Alt+Tab`, setas, `Del`, `Enter`).
+- O host continua enviando `{ "t": "focus", "editable": ... }` e a flag `VideoFlagTextFocused` no cabeçalho de vídeo (protocolo inalterado). No Android, `FrameSnapshot.textFocused` vem da flag do quadro de vídeo.
+- **O Android nunca chama `openSoftKeyboard()`/`showSoftInput` a partir de eventos do host.** Quando `textFocused == true` e `showKeyboardBar == false`, renderiza apenas o botão semitransparente (`alpha = 0.56f`) **Teclado** perto da posição do cursor (`rect.left + cursorXNorm * rect.width`, limitado às bordas do viewport).
+- O teclado e a barra de teclas especiais (`Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, `Win`, `Copiar`, `Colar`, `Desfazer`, `Alt+Tab`, setas, `Del`, `Enter`, `Fechar ✕`) abrem **somente** por clique explícito no botão da barra ou no botão semitransparente perto do campo.
+- `RemoteImeEditText` mantém `isFocusable = false` e `isFocusableInTouchMode = false` por padrão e após qualquer fechamento; `openSoftKeyboard()` habilita foco, chama `requestFocus()` e `showSoftInput(SHOW_IMPLICIT)`. `closeSoftKeyboard()` chama `hideSoftInputFromWindow`, limpa foco e volta a desabilitar foco. `BackHandler` fecha o teclado quando aberto, `DisposableEffect` fecha ao sair da sessão e uma coroutine de sincronização reage ao IME escondido externamente, evitando que o teclado reabra sozinho em outra tela.
 
 ### 3. Mapa de arquivos principais
 - `windows/SltDesktopControlRemote.Core/` — Política de senha, criptografia ECDH/PBKDF2/AES-GCM, codec de frames, rate limiter, descoberta de IP LAN e `RemoteHostServer`.
@@ -43,18 +49,22 @@
 - `windows/SltDesktopControlRemote.Tests/` — Suíte xUnit cobrindo política de senha, ECDH/AES-GCM, replay protection, rate limit, QR sem senha e sessão TCP ponta a ponta.
 - `android/app/src/main/java/br/com/smellsliketech/desktopcontrolremote/` — Cliente Android Compose:
   - `protocol/` (`PasswordPolicy.kt`, `SessionCrypto.kt`, `ProtocolModels.kt`, `RemoteClient.kt`)
-  - `ui/` (`Theme.kt`, `HomeScreen.kt`, `QrScannerScreen.kt`, `RemoteControlScreen.kt`)
+  - `ui/` (`Theme.kt`, `HomeScreen.kt`, `QrScannerScreen.kt`, `RemoteControlScreen.kt`, `RemoteViewport.kt`)
   - `MainActivity.kt`, `RemoteSessionService.kt` (sessão em primeiro plano), `BiometricCredentialStore.kt` (Keystore/AES-GCM), `AppUpdateChecker.kt`
   - `ui/AboutDialog.kt` (versão, empresa, portal e atualização)
-- `android/app/src/test/.../ProtocolCryptoTest.kt` e `AppUpdateCheckerTest.kt` — Testes unitários Kotlin do protocolo, criptografia e comparação de versões.
+- `android/app/src/test/.../ProtocolCryptoTest.kt`, `AppUpdateCheckerTest.kt` e `RemoteViewportTest.kt` — Testes unitários Kotlin do protocolo, criptografia, comparação de versões e geometria/rotação do viewport.
 - `scripts/generate_icons.py` — Gera os ícones unificados Windows (`.ico`/`.png`) e Android (`mipmap-*` + adaptive foreground).
 
-## Validação local da v1.1.0
-- 20 testes C# e 6 testes Kotlin aprovados, incluindo restauração da identidade P-256 e comparação de versões.
-- Instalador Inno Setup executado no perfil do usuário; `FileVersion 1.1.0.0` e atalho da área de trabalho conferidos. Fechar para a bandeja foi exercitado com UI Automation e a configuração padrão foi restaurada.
-- Consulta HTTPS real ao GitHub exercitada pelo `AppUpdateChecker` do Windows e pelo menu Sobre no Android 16 emulado.
-- Host TCP C# ↔ APK Android 16: sessão autenticada e socket `ESTABLISHED`; após Home e 12 segundos com `mWakefulness=Asleep`, PID `7907`, `RemoteSessionService` em primeiro plano e o mesmo socket permaneceram ativos.
-- APK release assinado com o mesmo certificado SHA-256 da v1.0.1 (`d00785b5…d4f8b8d5`), permitindo atualização por cima.
+## Validação local da v1.1.1
+- **20 testes C#** e **12 testes Kotlin** aprovados (5 novos em `RemoteViewportTest` para fit em ultrawide/retrato, zoom/pan limitado, preencher e rotação explícita). As regras C# de protocolo não mudaram.
+- **Builds release**: instalador Inno Setup `SLT-Desktop-Control-Remote-Windows-1.1.1.exe` (`FileVersion 1.1.1.0`) e `SLT-Desktop-Control-Remote-Android-1.1.1.apk` (`versionCode 4`, `versionName 1.1.1`) compilados. Certificado SHA-256 do APK: `d00785b55b9a324cd7e24c2b102b8b9c511bc35271126ad0aebca741d4f8b8d5` (idêntico às v1.0.1 e v1.1.0; atualização por cima permitida). `HomeScreen` passa a ler a versão de `BuildConfig.VERSION_NAME` (sem versão fixa no texto).
+- **E2E real no Android 16 emulado (`Converter_Android16`) + Host Windows C# real**: 18/18 verificações automatizadas aprovadas (UI Automator, `dumpsys window`, `dumpsys input_method`, análise de pixels com Pillow e log de entrada injetada em buffer seguro sem clicar na área de trabalho do usuário):
+  - Home abre sem teclado; conexão manual em `127.0.0.1` via `adb reverse` autentica e renderiza tela real do PC.
+  - Girar com barra aberta muda rotação real do display (`ROTATION_0` → `ROTATION_90`); Girar fixo aparece sem rolagem; retração deixa linha visual de **5 px** (2 dp) e Girar ainda visível; Girar com barra retraída também gira (`90` → `0`); tocar na linha reabre.
+  - Sem foco de texto não há botão flutuante; com `editable=true` aparece botão semitransparente **Teclado** sem abrir IME; 3 ciclos de foco/liga-desliga não abrem IME; clicar no botão semitransparente abre IME + barra especial; digitação envia `txt O`, `txt l`, `txt a` e `key ENTER` cifrados até o host; **Fechar** fecha tudo; tocar no PC com foco ativo continua sem abrir teclado; botão da barra abre/fecha normalmente.
+  - Ajuste por pixels confirmou tela inteira do PC do topo (abaixo da faixa da barra: `y≈159` expandida, `y≈84` retraída) até a base da tela (`y≈1078..1079` de 1080) em paisagem, e 100% da largura sem corte em retrato (`x=0..1074`).
+  - Emulador e host auxiliar foram encerrados após os testes e configurações globais do AVD compartilhado restauradas.
+- Validação física em aparelho real (toque do usuário, giro com sensor, IME específico do fabricante e Wi-Fi) continua recomendada.
 
 ## Assinatura Android
 - Keystore de release mantido **fora do repositório** em `C:\Users\Maicon\.slt-keys\slt-desktop-control-remote.jks` (referenciado por `android/keystore.properties`, ignorado pelo `.gitignore`).
