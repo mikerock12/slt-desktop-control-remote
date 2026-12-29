@@ -37,6 +37,32 @@ public sealed class CoreProtocolTests
         }
     }
 
+    [Theory]
+    [InlineData("1.1.0", "1.0.1", 1)]
+    [InlineData("v1.0.1", "1.1.0", -1)]
+    [InlineData("v1.1.0", "1.1", 0)]
+    [InlineData("1.1.0-beta.1", "1.1.0", 0)]
+    public void ReleaseVersionComparer_ComparesPublishedVersions(string left, string right, int expectedSign)
+    {
+        Assert.Equal(expectedSign, Math.Sign(ReleaseVersionComparer.Compare(left, right)));
+    }
+
+    [Fact]
+    public void HostIdentity_RestoresSameFingerprintAndDerivesSameSecret()
+    {
+        using var original = new HostIdentity();
+        var privateKey = original.ExportPrivateKey();
+        using var restored = new HostIdentity(privateKey);
+        using var client = new HostIdentity();
+
+        Assert.Equal(original.FingerprintHex, restored.FingerprintHex);
+        Assert.Equal(original.PublicKeySpki, restored.PublicKeySpki);
+        Assert.Equal(
+            original.DeriveRawSharedSecret(client.PublicKeySpki),
+            restored.DeriveRawSharedSecret(client.PublicKeySpki));
+        CryptographicOperations.ZeroMemory(privateKey);
+    }
+
     [Fact]
     public void SessionCrypto_EcdhAndAesGcmRoundTripWithReplayProtection()
     {

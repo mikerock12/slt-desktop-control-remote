@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.ScreenRotation
@@ -177,6 +180,15 @@ fun RemoteControlScreen(
         if (ripplePos != null) {
             kotlinx.coroutines.delay(220)
             ripplePos = null
+        }
+    }
+
+    LaunchedEffect(fullscreen, hudExpanded) {
+        if (fullscreen && hudExpanded) {
+            kotlinx.coroutines.delay(4_000)
+            hudExpanded = false
+        } else if (!fullscreen) {
+            hudExpanded = true
         }
     }
 
@@ -481,7 +493,8 @@ fun RemoteControlScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .then(if (!fullscreen) Modifier.statusBarsPadding() else Modifier.padding(top = 8.dp))
+                .fillMaxWidth()
+                .then(if (!fullscreen) Modifier.statusBarsPadding() else Modifier)
                 .padding(horizontal = 8.dp)
         ) {
             if (!hudExpanded) {
@@ -489,7 +502,21 @@ fun RemoteControlScreen(
                     color = SltColors.BgCard.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
                         .border(1.dp, SltColors.AccentOrange.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                        .pointerInput(fullscreen, hudExpanded) {
+                            var dragDistance = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dragDistance = 0f },
+                                onDragEnd = { if (dragDistance > 24f) hudExpanded = true },
+                                onVerticalDrag = { change, amount ->
+                                    if (amount > 0f) {
+                                        dragDistance += amount
+                                        change.consume()
+                                    }
+                                }
+                            )
+                        }
                         .clickable { hudExpanded = true }
                 ) {
                     Row(
@@ -503,10 +530,17 @@ fun RemoteControlScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "${sessionState.pcName} · ${sessionState.fps} FPS · Menu",
+                            text = "${sessionState.pcName} · ${sessionState.fps} FPS · Arraste para baixo",
                             color = SltColors.TextPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Expandir barra",
+                            tint = SltColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -518,16 +552,21 @@ fun RemoteControlScreen(
                 ) {
                     Row(
                         modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
+                            .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Collapse button
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                         HudChip(
                             label = "${sessionState.fps} FPS",
                             active = false,
-                            onClick = { hudExpanded = false }
+                            onClick = { }
                         )
 
                         // Input mode switch (Direct Touch vs Trackpad)
@@ -634,6 +673,12 @@ fun RemoteControlScreen(
                             onDisconnect()
                         }) {
                             Icon(Icons.Filled.Close, contentDescription = "Desconectar", tint = SltColors.DangerRed)
+                        }
+
+                        }
+
+                        IconButton(onClick = { hudExpanded = false }) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Retrair barra", tint = SltColors.AccentOrange)
                         }
                     }
                 }

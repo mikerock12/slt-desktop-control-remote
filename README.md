@@ -16,16 +16,22 @@ Desenvolvido por **Maicon Nunes — Smells Like Tech**.
 
 ## Recursos principais
 
-- **Pareamento rápido por QR Code**: abra o `.exe` no PC, crie uma senha forte de 12 caracteres e escaneie o QR Code no app Android.
-- **Senha forte obrigatória de 12 caracteres**: exige exatamente 12 caracteres contendo letras maiúsculas, minúsculas, números e caracteres especiais (com gerador de 1 clique no Windows e validação em tempo real). A senha **nunca** é embutida no QR Code.
+- **Instalação Windows com atalho**: instalador por usuário, atalho opcional na área de trabalho e desinstalação pelas Configurações do Windows.
+- **Pareamento rápido por QR Code**: abra o app no PC, crie uma senha forte de 12 caracteres e escaneie o QR Code no app Android.
+- **Senha forte e fixa**: exige exatamente 12 caracteres contendo letras maiúsculas, minúsculas, números e caracteres especiais. A senha e a identidade do host ficam cifradas pelo Windows DPAPI e permanecem as mesmas entre execuções até serem alteradas. A senha **nunca** é embutida no QR Code.
+- **Conexão persistente no Android**: serviço em primeiro plano mantém a sessão ativa ao trocar de app ou desligar a tela, com notificação e ação para desconectar.
+- **Login com digital**: após o primeiro acesso por senha, o Android oferece biometria forte. A senha fica cifrada com AES-GCM e chave protegida pelo Android Keystore, exigindo autenticação biométrica a cada uso.
+- **Execução na bandeja do Windows**: fechar a janela mantém o servidor ativo por padrão. O ícone da bandeja permite abrir, configurar, consultar atualizações ou sair de verdade; esse comportamento pode ser desativado em **Configurações**.
+- **Sobre e atualizações nos dois apps**: informações de versão e da Smells Like Tech, acesso ao portal e verificação sob demanda da release pública mais recente no GitHub.
 - **Segurança na rede local**:
-  - Troca de chaves efêmera **ECDH P-256** com verificação da impressão digital **SHA-256** do host pelo QR Code (proteção contra MITM).
+  - Troca **ECDH P-256** com par efêmero no cliente, identidade do host protegida por DPAPI e verificação da impressão digital **SHA-256** pelo QR Code (proteção contra MITM).
   - Autenticação mútua por **PBKDF2-HMAC-SHA256** (100.000 iterações) + **HMAC-SHA256**.
   - Tráfego inteiro (vídeo, mouse e teclado) cifrado com **AES-256-GCM** e contadores anti-replay.
   - Bloqueio automático de 30 segundos após 5 tentativas de senha incorretas.
 - **Tela em tempo real com zoom e tela cheia**:
   - Transmissão fluida com cursor real do Windows (seta, mão, cursor de texto I-Beam).
   - Zoom por gesto de pinça até **5x** (ou botões `-` / `100%` / `+`), modo **tela cheia imersiva**, rotação de tela, troca de monitor (multi-monitor) e 3 perfis de qualidade/FPS.
+  - Em tela cheia, a barra superior se retrai automaticamente; arraste de cima para baixo para abri-la ou use o botão de retração no canto direito.
 - **Mouse no touch screen**:
   - **Modo Toque Direto**: toque para clicar exatamente no ponto da tela, toque duplo para duplo clique, toque longo para clique direito (com resposta tátil), rolagem com 2 dedos e modo arrastar para selecionar texto ou mover janelas.
   - **Modo Trackpad**: alterne com 1 toque na barra flutuante para usar a tela do celular como touchpad com aceleração.
@@ -37,30 +43,33 @@ Desenvolvido por **Maicon Nunes — Smells Like Tech**.
 
 ## Como usar
 
-1. Baixe `SLT-Desktop-Control-Remote-Windows-1.0.0.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.0.0.apk` no celular Android (8.0+).
-2. Conecte o PC e o celular na **mesma rede local (Wi-Fi / cabo no mesmo roteador)**.
-3. No PC, abra o executável, crie uma senha de **12 caracteres** (maiúsculas, minúsculas, números e especiais) e clique em **Iniciar Servidor e Gerar QR Code**. *(Se o Firewall do Windows bloquear a conexão local, use o botão **Firewall LAN** no app.)*
-4. No celular, toque em **Escanear QR Code do PC**, aponte a câmera para o QR Code na tela do PC e digite a senha de 12 caracteres.
-5. Pronto: controle o computador em tempo real pelo celular!
+1. Baixe `SLT-Desktop-Control-Remote-Windows-1.1.0.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.1.0.apk` no celular Android (8.0+).
+2. Execute o instalador Windows e deixe marcada a opção de atalho na área de trabalho.
+3. Conecte o PC e o celular na **mesma rede local (Wi-Fi / cabo no mesmo roteador)**.
+4. No PC, crie uma senha de **12 caracteres** (maiúsculas, minúsculas, números e especiais) e clique em **Iniciar Servidor e Gerar QR Code**. Nas próximas aberturas, a mesma senha e o servidor serão recuperados automaticamente. *(Se o Firewall do Windows bloquear a conexão local, use o botão **Firewall LAN** no app.)*
+5. No celular, toque em **Escanear QR Code do PC**, aponte a câmera para o QR Code na tela do PC e digite a senha de 12 caracteres.
+6. Depois do primeiro acesso, ative **Usar digital nos próximos acessos** se quiser entrar sem redigitar a senha.
+7. Pronto: controle o computador em tempo real pelo celular, inclusive ao alternar de app ou desligar a tela do celular.
 
 ---
 
 ## Compilando a partir do código-fonte
 
 ### Requisitos
-- **Windows Host**: .NET 10 SDK (`win-x64`)
+- **Windows Host**: .NET 10 SDK (`win-x64`) + Inno Setup 6 para o instalador
 - **Android Client**: JDK 17 + Android SDK (API 36)
 
 ### Build e testes Windows
 ```powershell
 dotnet test windows\SltDesktopControlRemote.Tests\SltDesktopControlRemote.Tests.csproj -c Release
 dotnet publish windows\SltDesktopControlRemote.Host\SltDesktopControlRemote.Host.csproj -c Release -r win-x64 --self-contained true -o dist\win-x64
+powershell -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1
 ```
 
 ### Build e testes Android
 ```powershell
 cd android
-.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+.\gradlew.bat testDebugUnitTest assembleRelease --no-daemon
 ```
 
 ---

@@ -52,7 +52,7 @@ public sealed class RemoteHostServer : IDisposable
     private readonly IScreenCapturer _capturer;
     private readonly IInputInjector _input;
     private readonly ITextFocusDetector _focusDetector;
-    private readonly HostIdentity _identity = new();
+    private readonly HostIdentity _identity;
     private readonly AuthRateLimiter _rateLimiter = new();
     private readonly byte[] _passwordSalt = RandomNumberGenerator.GetBytes(16);
     private readonly byte[] _passwordKey;
@@ -67,6 +67,7 @@ public sealed class RemoteHostServer : IDisposable
     public int ListeningPort { get; private set; }
     public string PcName { get; }
     public string FingerprintHex => _identity.FingerprintHex;
+    public byte[] ExportIdentityPrivateKey() => _identity.ExportPrivateKey();
     public ClientSessionInfo? ActiveClient { get; private set; }
     public bool IsRunning => _listener is not null;
 
@@ -79,7 +80,8 @@ public sealed class RemoteHostServer : IDisposable
         IScreenCapturer capturer,
         IInputInjector input,
         ITextFocusDetector focusDetector,
-        string? pcName = null)
+        string? pcName = null,
+        byte[]? identityPrivateKey = null)
     {
         var validation = PasswordPolicy.Validate(password);
         if (!validation.IsValid)
@@ -87,6 +89,7 @@ public sealed class RemoteHostServer : IDisposable
 
         _capturer = capturer;
         _input = input;
+        _identity = new HostIdentity(identityPrivateKey);
         _focusDetector = focusDetector;
         PcName = string.IsNullOrWhiteSpace(pcName) ? Environment.MachineName : pcName;
         _passwordKey = SessionCrypto.DerivePasswordKey(password, _passwordSalt, SessionCrypto.Pbkdf2Iterations);

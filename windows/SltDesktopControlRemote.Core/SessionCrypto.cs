@@ -11,9 +11,11 @@ public sealed class HostIdentity : IDisposable
     public string PublicKeyBase64 { get; }
     public string FingerprintHex { get; }
 
-    public HostIdentity()
+    public HostIdentity(byte[]? privateKeyPkcs8 = null)
     {
         _ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        if (privateKeyPkcs8 is not null)
+            _ecdh.ImportPkcs8PrivateKey(privateKeyPkcs8, out _);
         PublicKeySpki = _ecdh.ExportSubjectPublicKeyInfo();
         PublicKeyBase64 = Convert.ToBase64String(PublicKeySpki);
         FingerprintHex = SessionCrypto.ComputeFingerprintHex(PublicKeySpki);
@@ -25,6 +27,8 @@ public sealed class HostIdentity : IDisposable
         peer.ImportSubjectPublicKeyInfo(peerPublicKeySpki, out _);
         return _ecdh.DeriveRawSecretAgreement(peer.PublicKey);
     }
+
+    public byte[] ExportPrivateKey() => _ecdh.ExportPkcs8PrivateKey();
 
     public void Dispose() => _ecdh.Dispose();
 }

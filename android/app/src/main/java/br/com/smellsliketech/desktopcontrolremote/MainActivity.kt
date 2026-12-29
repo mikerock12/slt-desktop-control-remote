@@ -3,12 +3,13 @@ package br.com.smellsliketech.desktopcontrolremote
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,9 +18,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import br.com.smellsliketech.desktopcontrolremote.protocol.ClientState
 import br.com.smellsliketech.desktopcontrolremote.protocol.ConnectionTarget
-import br.com.smellsliketech.desktopcontrolremote.protocol.RemoteDesktopClient
+import br.com.smellsliketech.desktopcontrolremote.ui.BiometricEnrollmentDialog
 import br.com.smellsliketech.desktopcontrolremote.ui.HomeScreen
 import br.com.smellsliketech.desktopcontrolremote.ui.PasswordPromptDialog
 import br.com.smellsliketech.desktopcontrolremote.ui.QrScannerScreen
@@ -38,11 +40,13 @@ private data class SavedTarget(
     val fp: String? = null
 )
 
-class MainActivity : ComponentActivity() {
-    private val client = RemoteDesktopClient()
+class MainActivity : FragmentActivity() {
+    private val client = RemoteSessionService.client
+    private lateinit var credentialStore: BiometricCredentialStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        credentialStore = BiometricCredentialStore(this)
 
         setContent {
             SltTheme {
@@ -51,7 +55,13 @@ class MainActivity : ComponentActivity() {
 
                 var showScanner by remember { mutableStateOf(false) }
                 var pendingTarget by remember { mutableStateOf<ConnectionTarget?>(null) }
+                var connectedTarget by remember { mutableStateOf<ConnectionTarget?>(null) }
+                var pendingPassword by remember { mutableStateOf<String?>(null) }
                 var authError by remember { mutableStateOf<String?>(null) }
+                var authInProgress by remember { mutableStateOf(false) }
+                var showBiometricOffer by remember { mutableStateOf(false) }
+                var wasConnected by remember { mutableStateOf(false) }
+                var credentialVersion by remember { mutableStateOf(0) }
                 var recentTargets by remember { mutableStateOf(loadRecentTargets(this)) }
 
                 val cameraPermLauncher = rememberLauncherForActivityResult(
@@ -60,27 +70,162 @@ class MainActivity : ComponentActivity() {
                     if (granted) {
                         showScanner = true
                     } else {
-                        Toast.makeText(
-                            this,
-                            "Permissão de câmera necessária para ler o QR Code.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        Toast.makeText(this, "Permissão de câmera necessária para ler o QR Code.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                val notificationPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { }
+
+                fun requestNotificationPermission() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
 
-                // Clear pending password modal once connected
+                fun connect(target: ConnectionTarget, password: String, fromBiometric: Boolean = false) {
+                    authError = null
+                    pendingPassword = if (fromBiometric) null else password
+                    authInProgress = true
+                    requestNotificationPermission()
+                    RemoteSessionService.start(this@MainActivity)
+                    scope.launch {
+                        client.connect(target, password)
+                    }
+                }
+
+                fun biometricPromptInfo(enrolling: Boolean) = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(if (enrolling) "Ativar login com digital" else "Entrar com sua digital")
+                    .setSubtitle(if (enrolling) "Confirme sua digital para proteger a senha deste PC" else "Desbloqueie o acesso ao PC")
+                    .setNegativeButtonText(if (enrolling) "Cancelar" else "Usar senha")
+                    .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .build()
+
+                fun startBiometricLogin(target: ConnectionTarget) {
+                    try {
+                        authInProgress = true
+                        authError = null
+                        val prompt = BiometricPrompt(
+                            this@MainActivity,
+                            ContextCompat.getMainExecutor(this@MainActivity),
+                            object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                    authInProgress = false
+                                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                                        errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                                    ) {
+                                        authError = errString.toString()
+                                    }
+                                }
+
+                                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                    try {
+                                        val password = credentialStore.decrypt(
+                                            target,
+                                            requireNotNull(result.cryptoObject)
+                                        )
+                                        connect(target, password, fromBiometric = true)
+                                    } catch (_: Exception) {
+                                        credentialStore.remove(target)
+                                        credentialVersion++
+                                        authInProgress = false
+                                        authError = "A digital mudou ou a credencial expirou. Digite a senha do PC para cadastrá-la novamente."
+                                    }
+                                }
+                            }
+                        )
+                        prompt.authenticate(biometricPromptInfo(false), credentialStore.decryptionCryptoObject(target))
+                    } catch (_: Exception) {
+                        credentialStore.remove(target)
+                        credentialVersion++
+                        authInProgress = false
+                        authError = "Não foi possível abrir o login biométrico. Digite a senha do PC."
+                    }
+                }
+
+                fun selectTarget(target: ConnectionTarget) {
+                    pendingTarget = target
+                    authError = null
+                    if (credentialStore.hasCredential(target) && credentialStore.canAuthenticate()) {
+                        startBiometricLogin(target)
+                    }
+                }
+
+                fun enrollBiometric(target: ConnectionTarget, password: String) {
+                    try {
+                        val prompt = BiometricPrompt(
+                            this@MainActivity,
+                            ContextCompat.getMainExecutor(this@MainActivity),
+                            object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                    showBiometricOffer = false
+                                    pendingPassword = null
+                                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                                        errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                                    ) {
+                                        Toast.makeText(this@MainActivity, errString, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+
+                                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                    try {
+                                        credentialStore.save(target, requireNotNull(result.cryptoObject), password)
+                                        credentialVersion++
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Digital ativada. Nos próximos acessos, toque neste PC e confirme sua digital.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } catch (_: Exception) {
+                                        Toast.makeText(this@MainActivity, "Não foi possível salvar o login biométrico.", Toast.LENGTH_LONG).show()
+                                    }
+                                    showBiometricOffer = false
+                                    pendingPassword = null
+                                }
+                            }
+                        )
+                        prompt.authenticate(biometricPromptInfo(true), credentialStore.encryptionCryptoObject())
+                    } catch (_: Exception) {
+                        showBiometricOffer = false
+                        pendingPassword = null
+                        Toast.makeText(this@MainActivity, "Login biométrico indisponível neste aparelho.", Toast.LENGTH_LONG).show()
+                    }
+                }
+
                 LaunchedEffect(clientState) {
-                    when (val st = clientState) {
+                    when (val state = clientState) {
                         is ClientState.Connected -> {
-                            pendingTarget?.let { target ->
-                                recentTargets = saveRecentTarget(this@MainActivity, target.copy(name = st.pcName))
+                            wasConnected = true
+                            val target = pendingTarget ?: connectedTarget
+                            if (target != null) {
+                                val savedTarget = target.copy(name = state.pcName)
+                                recentTargets = saveRecentTarget(this@MainActivity, savedTarget)
+                                connectedTarget = savedTarget
+                                if (credentialStore.canAuthenticate() && pendingPassword != null) {
+                                    showBiometricOffer = true
+                                }
                             }
                             pendingTarget = null
+                            pendingPassword = if (showBiometricOffer) pendingPassword else null
                             authError = null
+                            authInProgress = false
                             showScanner = false
                         }
                         is ClientState.Error -> {
-                            authError = st.message
+                            authError = state.message
+                            authInProgress = false
+                            pendingPassword = null
+                            RemoteSessionService.stop(this@MainActivity)
+                        }
+                        is ClientState.Disconnected -> {
+                            if (wasConnected) {
+                                wasConnected = false
+                                showBiometricOffer = false
+                                pendingPassword = null
+                                RemoteSessionService.stop(this@MainActivity)
+                            }
                         }
                         else -> Unit
                     }
@@ -91,78 +236,76 @@ class MainActivity : ComponentActivity() {
                         RemoteControlScreen(
                             client = client,
                             sessionState = clientState as ClientState.Connected,
-                            onDisconnect = { client.disconnect() }
+                            onDisconnect = {
+                                showBiometricOffer = false
+                                pendingPassword = null
+                                RemoteSessionService.stop(this@MainActivity)
+                            }
                         )
                     }
-
                     showScanner -> {
                         QrScannerScreen(
                             onQrScanned = { qr ->
                                 showScanner = false
-                                authError = null
-                                pendingTarget = ConnectionTarget(
-                                    name = qr.name,
-                                    hosts = qr.candidateHosts(),
-                                    port = qr.port,
-                                    expectedFingerprint = qr.fp
+                                selectTarget(
+                                    ConnectionTarget(
+                                        name = qr.name,
+                                        hosts = qr.candidateHosts(),
+                                        port = qr.port,
+                                        expectedFingerprint = qr.fp
+                                    )
                                 )
                             },
                             onClose = { showScanner = false }
                         )
                     }
-
                     else -> {
                         HomeScreen(
                             recentTargets = recentTargets,
+                            hasBiometricCredential = { target ->
+                                credentialVersion
+                                credentialStore.hasCredential(target)
+                            },
                             onScanQrClick = {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    this,
-                                    Manifest.permission.CAMERA
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    showScanner = true
-                                } else {
-                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                                }
+                                val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                if (granted) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
                             },
-                            onManualTargetSelected = { target ->
-                                authError = null
-                                pendingTarget = target
-                            },
-                            onRecentSelected = { target ->
-                                authError = null
-                                pendingTarget = target
-                            }
+                            onManualTargetSelected = { selectTarget(it) },
+                            onRecentSelected = { selectTarget(it) }
                         )
                     }
                 }
 
                 val target = pendingTarget
-                if (target != null && clientState !is ClientState.Connected) {
+                if (target != null && clientState !is ClientState.Connected && !authInProgress) {
                     PasswordPromptDialog(
                         target = target,
                         isConnecting = clientState is ClientState.Connecting,
                         errorMessage = authError,
-                        onConnect = { pwd ->
-                            authError = null
-                            scope.launch {
-                                client.connect(target, pwd)
-                            }
-                        },
+                        showBiometricButton = credentialStore.hasCredential(target) && credentialStore.canAuthenticate(),
+                        onConnect = { connect(target, it) },
+                        onBiometricClick = { startBiometricLogin(target) },
                         onDismiss = {
                             pendingTarget = null
+                            pendingPassword = null
                             authError = null
                         }
                     )
                 }
-            }
-        }
-    }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        if (isFinishing) {
-            client.close()
+                val enrollmentTarget = connectedTarget
+                val enrollmentPassword = pendingPassword
+                if (showBiometricOffer && enrollmentTarget != null && enrollmentPassword != null) {
+                    BiometricEnrollmentDialog(
+                        targetName = enrollmentTarget.name,
+                        onEnable = { enrollBiometric(enrollmentTarget, enrollmentPassword) },
+                        onDismiss = {
+                            showBiometricOffer = false
+                            pendingPassword = null
+                        }
+                    )
+                }
+            }
         }
     }
 
