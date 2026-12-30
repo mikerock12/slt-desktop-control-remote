@@ -1,5 +1,5 @@
 #define AppName "SLT Desktop Control Remote"
-#define AppVersion "1.1.1"
+#define AppVersion "1.1.2"
 #define AppPublisher "Smells Like Tech"
 #define AppURL "https://softwares.smellsliketech.com.br/apps/desktop-control-remote/"
 #define AppExeName "SLT-Desktop-Control-Remote.exe"

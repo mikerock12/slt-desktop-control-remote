@@ -19,7 +19,7 @@ public static class AppUpdateChecker
         get
         {
             var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            return version?.Split('+')[0] ?? "1.1.0";
+            return version?.Split('+')[0] ?? "1.1.2";
         }
     }
 

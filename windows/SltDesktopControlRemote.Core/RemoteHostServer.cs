@@ -101,15 +101,20 @@ public sealed class RemoteHostServer : IDisposable
             throw new InvalidOperationException("Server is already running.");
 
         TcpListener listener;
-        try
+        if (preferredPort == 0)
         {
-            listener = new TcpListener(IPAddress.Any, preferredPort);
+            listener = new TcpListener(IPAddress.Any, 0) { ExclusiveAddressUse = true };
             listener.Start();
         }
-        catch (SocketException)
+        else
         {
-            listener = new TcpListener(IPAddress.Any, 0);
-            listener.Start();
+            var selection = PortSelector.SelectAvailablePort(preferredPort, allowCustomPort: true);
+            if (selection.ChangedFromPreferred)
+            {
+                Log?.Invoke(selection.Reason);
+            }
+
+            listener = BindExclusiveWithFallback(selection.Port);
         }
 
         _listener = listener;
@@ -118,6 +123,36 @@ public sealed class RemoteHostServer : IDisposable
         _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_serverCts.Token));
         Log?.Invoke($"Servidor LAN iniciado na porta {ListeningPort}.");
         return ListeningPort;
+    }
+
+    private static TcpListener BindExclusiveWithFallback(int initialPort)
+    {
+        var candidates = new List<int> { initialPort };
+        for (var p = PortSelector.PreferredRangeStart; p <= PortSelector.PreferredRangeEnd; p++)
+        {
+            if (p != initialPort && !PortSelector.IsReservedPort(p))
+                candidates.Add(p);
+        }
+
+        SocketException? lastEx = null;
+        foreach (var port in candidates)
+        {
+            TcpListener? candidate = null;
+            try
+            {
+                candidate = new TcpListener(IPAddress.Any, port) { ExclusiveAddressUse = true };
+                candidate.Start();
+                return candidate;
+            }
+            catch (SocketException ex)
+            {
+                lastEx = ex;
+                try { candidate?.Stop(); } catch { /* ignore */ }
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Não foi possível reservar uma porta TCP livre ({lastEx?.Message ?? "todas ocupadas"}).");
     }
 
     public QrConnectionPayload BuildQrPayload(string primaryIp, IEnumerable<string>? allIps = null)

@@ -36,12 +36,14 @@ class RemoteSessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             client.disconnect()
+            isRunning = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (intent?.action != ACTION_START) {
+            isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -76,13 +78,15 @@ class RemoteSessionService : Service() {
             notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         )
+        isRunning = true
         acquireNetworkLocks()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wifiLock?.let { if (it.isHeld) it.release() }
+        isRunning = false
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        try { wifiLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wakeLock = null
         wifiLock = null
         super.onDestroy()
@@ -91,25 +95,32 @@ class RemoteSessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun acquireNetworkLocks() {
-        if (wakeLock == null) {
-            wakeLock = getSystemService(PowerManager::class.java).newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "SltDcr:RemoteSession"
-            ).apply { setReferenceCounted(false) }
+        try {
+            if (wakeLock == null) {
+                wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "SltDcr:RemoteSession"
+                )?.apply { setReferenceCounted(false) }
+            }
+            if (wifiLock == null) {
+                @Suppress("DEPRECATION")
+                wifiLock = getSystemService(WifiManager::class.java)?.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                    "SltDcr:RemoteSession"
+                )?.apply { setReferenceCounted(false) }
+            }
+            if (wakeLock?.isHeld == false) wakeLock?.acquire()
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
+        } catch (_: Exception) {
+            // Device policy denied optional power/Wi-Fi lock; keep session running
         }
-        if (wifiLock == null) {
-            @Suppress("DEPRECATION")
-            wifiLock = getSystemService(WifiManager::class.java).createWifiLock(
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-                "SltDcr:RemoteSession"
-            ).apply { setReferenceCounted(false) }
-        }
-        if (wakeLock?.isHeld == false) wakeLock?.acquire()
-        if (wifiLock?.isHeld == false) wifiLock?.acquire()
     }
 
     companion object {
         val client = RemoteDesktopClient()
+
+        @Volatile
+        private var isRunning = false
 
         private const val CHANNEL_ID = "remote_session"
         private const val NOTIFICATION_ID = 59420
@@ -117,15 +128,28 @@ class RemoteSessionService : Service() {
         private const val ACTION_STOP = "br.com.smellsliketech.desktopcontrolremote.STOP_SESSION"
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, RemoteSessionService::class.java).setAction(ACTION_START)
-            )
+            if (isRunning) return
+            try {
+                ContextCompat.startForegroundService(
+                    context.applicationContext,
+                    Intent(context.applicationContext, RemoteSessionService::class.java).setAction(ACTION_START)
+                )
+            } catch (_: Exception) {
+                // Keep active session working even if OS delays FGS start
+            }
         }
 
         fun stop(context: Context) {
             client.disconnect()
-            context.stopService(Intent(context, RemoteSessionService::class.java))
+            if (!isRunning) return
+            isRunning = false
+            try {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, RemoteSessionService::class.java)
+                )
+            } catch (_: Exception) {
+                // Ignore if already stopped
+            }
         }
     }
 }

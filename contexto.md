@@ -1,7 +1,11 @@
 # Contexto do Projeto — SLT Desktop Control Remote
 
-## Resumo atual (29/12/2026 — v1.1.1)
+## Resumo atual (30/12/2026 — v1.1.2)
 
+- **Estabilidade Android (fim do ANR / travamento ao girar — v1.1.2)**: `RemoteSessionService` só inicia depois que a conexão entra em `ClientState.Connected` (eliminando corrida de foreground service em erros rápidos), `ImageBitmap` é preparado na thread IO, eventos de controle usam fila serializada (`Channel`) com coalescing de movimentos de mouse (`mm`), e o vídeo é desenhado em `RemoteVideoCanvas` isolado com `.clipToBounds()` para não recompor a UI inteira a 24–30 FPS.
+- **Rotação, Maximizar e Ajustes da sessão (v1.1.2)**: `MainActivity` ativa edge-to-edge + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`; alternar `fullscreen` não reseta mais `requestedOrientation`; zoom/pan redefinem automaticamente na troca de orientação/aspecto do canvas com debounce de 350 ms; botão **Maximizar** alterna tela cheia imersiva real com retração da barra e banner de confirmação; botão **Ajustes (`Tune`)** abre `SessionSettingsDialog` completo (qualidade/FPS, Tela inteira/Preencher, tela cheia, Toque/Trackpad, orientação, monitor e zoom).
+- **Exclusão de PCs recentes (v1.1.2)**: `HomeScreen` oferece botão de lixeira com confirmação por PC recente e opção **Limpar todos**; `RecentTargetsStore` deduplica registros pelo `expectedFingerprint` (evitando duplicatas quando a porta muda) e `BiometricCredentialStore.remove` apaga apenas a credencial daquele PC, preservando as demais.
+- **Verificação ativa de portas e instância única no Windows (v1.1.2)**: `PortSelector` verifica portas realmente disponíveis sempre que o app abre (priorizando a faixa dedicada `59420–59469` e evitando portas de outros apps como Smells Like Tech AI Hub Studio `8765`, `8766`, `11434`, `11435`, `11437`), usa `ExclusiveAddressUse = true` e `App.xaml.cs` garante instância única (`Mutex` + `EventWaitHandle` trazendo a janela da bandeja à frente).
 - **Sessão Android persistente**: `RemoteSessionService` mantém o cliente ativo em primeiro plano ao alternar apps ou desligar a tela, com notificação, ação de desconexão, Wi-Fi lock e wake lock durante a sessão.
 - **Biometria opcional**: após acesso manual bem-sucedido, o app oferece login com `BIOMETRIC_STRONG`. A senha é cifrada com AES-GCM e chave Android Keystore que exige autenticação a cada uso; alterações de biometria invalidam a credencial.
 - **Windows instalável e persistente**: instalador Inno Setup por usuário com atalho na área de trabalho; senha e identidade P-256 do host protegidas por DPAPI `CurrentUser`, mantendo senha e impressão digital estáveis entre execuções. O servidor inicia automaticamente com a senha recuperada.
@@ -54,6 +58,10 @@
   - `ui/AboutDialog.kt` (versão, empresa, portal e atualização)
 - `android/app/src/test/.../ProtocolCryptoTest.kt`, `AppUpdateCheckerTest.kt` e `RemoteViewportTest.kt` — Testes unitários Kotlin do protocolo, criptografia, comparação de versões e geometria/rotação do viewport.
 - `scripts/generate_icons.py` — Gera os ícones unificados Windows (`.ico`/`.png`) e Android (`mipmap-*` + adaptive foreground).
+
+## Validação local da v1.1.2
+- **22 testes C#** (2 novos em `CoreProtocolTests` cobrindo `PortSelector`, portas reservadas do AI Hub Studio, porta ocupada real com `TcpListener` e retorno de porta efêmera antiga para a faixa `59420–59469`) e **15 testes Kotlin** (3 novos em `RecentTargetsTest` e `RemoteViewportTest` cobrindo deduplicação por fingerprint, remoção individual/preservação de biometria compartilhada, fallback de aspecto e clamp de pan) aprovados. Protocolo inalterado.
+- **Builds release**: instalador Inno Setup `SLT-Desktop-Control-Remote-Windows-1.1.2.exe` (`FileVersion 1.1.2.0`) e `SLT-Desktop-Control-Remote-Android-1.1.2.apk` (`versionCode 5`, `versionName 1.1.2`) compilados e verificados com `apksigner` (certificado SHA-256 `d00785b55b9a324cd7e24c2b102b8b9c511bc35271126ad0aebca741d4f8b8d5`, idêntico às versões anteriores).
 
 ## Validação local da v1.1.1
 - **20 testes C#** e **12 testes Kotlin** aprovados (5 novos em `RemoteViewportTest` para fit em ultrawide/retrato, zoom/pan limitado, preencher e rotação explícita). As regras C# de protocolo não mudaram.

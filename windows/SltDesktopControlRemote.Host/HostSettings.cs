@@ -12,6 +12,7 @@ public sealed class HostSettings
 
     public bool MinimizeToTray { get; set; } = true;
     public int Port { get; set; } = 59420;
+    public bool UseCustomPort { get; set; }
     public string? ProtectedPassword { get; set; }
     public string? ProtectedIdentity { get; set; }
 

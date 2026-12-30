@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -253,6 +254,44 @@ public sealed class CoreProtocolTests
         {
             await server.StopAsync();
         }
+    }
+
+    [Fact]
+    public void PortSelector_AvoidsAiHubStudioReservedPortsAndBusyPorts()
+    {
+        // Reserved AI Hub Studio ports must never be chosen
+        Assert.True(PortSelector.IsReservedPort(8765));
+        Assert.True(PortSelector.IsReservedPort(8766));
+        Assert.True(PortSelector.IsReservedPort(11434));
+        Assert.True(PortSelector.IsReservedPort(11435));
+        Assert.True(PortSelector.IsReservedPort(11437));
+
+        var reservedRes = PortSelector.SelectAvailablePort(8765, allowCustomPort: true, availabilityProbe: p => p == 59420);
+        Assert.Equal(59420, reservedRes.Port);
+        Assert.True(reservedRes.ChangedFromPreferred);
+
+        // Busy preferred port falls back cleanly within dedicated 59420..59469 range
+        var busyRes = PortSelector.SelectAvailablePort(59420, allowCustomPort: false, availabilityProbe: p => p != 59420);
+        Assert.Equal(59421, busyRes.Port);
+        Assert.True(busyRes.ChangedFromPreferred);
+
+        // Stale random ephemeral port from older version returns to clean dedicated range when not custom
+        var staleRes = PortSelector.SelectAvailablePort(64549, allowCustomPort: false, availabilityProbe: _ => true);
+        Assert.Equal(59420, staleRes.Port);
+        Assert.True(staleRes.ChangedFromPreferred);
+    }
+
+    [Fact]
+    public void PortSelector_DetectsActuallyBoundLocalPort()
+    {
+        using var blocker = new TcpListener(IPAddress.Any, 0) { ExclusiveAddressUse = true };
+        blocker.Start();
+        var boundPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+
+        Assert.False(PortSelector.IsPortAvailable(boundPort));
+        var selected = PortSelector.SelectAvailablePort(boundPort, allowCustomPort: true);
+        Assert.NotEqual(boundPort, selected.Port);
+        Assert.True(selected.ChangedFromPreferred);
     }
 
     [Fact]

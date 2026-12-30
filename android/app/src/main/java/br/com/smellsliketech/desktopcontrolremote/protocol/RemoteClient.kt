@@ -3,11 +3,14 @@ package br.com.smellsliketech.desktopcontrolremote.protocol
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -50,9 +53,11 @@ sealed interface ClientState {
 }
 
 data class FrameSnapshot(
-    val bitmap: Bitmap,
+    val imageBitmap: ImageBitmap,
     val screenWidth: Int,
     val screenHeight: Int,
+    val imageWidth: Int,
+    val imageHeight: Int,
     val cursorXNorm: Float,
     val cursorYNorm: Float,
     val textFocused: Boolean
@@ -60,12 +65,13 @@ data class FrameSnapshot(
 
 class RemoteDesktopClient {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val writeLock = Any()
 
     private var socket: Socket? = null
     private var output: DataOutputStream? = null
     private var channel: EncryptedChannel? = null
     private var readerJob: Job? = null
+    private var writerJob: Job? = null
+    private var outboundQueue: Channel<ControlMessage>? = null
 
     private val _state = MutableStateFlow<ClientState>(ClientState.Disconnected)
     val state: StateFlow<ClientState> = _state.asStateFlow()
@@ -204,6 +210,7 @@ class RemoteDesktopClient {
             )
             _state.value = connectedState
 
+            startWriterLoop(out, encChannel)
             startReaderLoop(input, encChannel)
             Result.success(Unit)
         } catch (e: Exception) {
@@ -212,6 +219,47 @@ class RemoteDesktopClient {
             _state.value = ClientState.Error(msg, isAuthError = false)
             Result.failure(e)
         }
+    }
+
+    private fun startWriterLoop(out: DataOutputStream, encChannel: EncryptedChannel) {
+        writerJob?.cancel()
+        outboundQueue?.close()
+        val queue = Channel<ControlMessage>(capacity = Channel.UNLIMITED)
+        outboundQueue = queue
+
+        writerJob = scope.launch {
+            try {
+                for (firstMsg in queue) {
+                    var toSend = firstMsg
+                    // Coalesce consecutive mouse moves so gesture bursts never stall the writer
+                    if (toSend.t == "mm") {
+                        while (true) {
+                            val next = queue.tryReceive().getOrNull() ?: break
+                            if (next.t == "mm") {
+                                toSend = next
+                            } else {
+                                writeEncryptedControl(out, encChannel, toSend)
+                                toSend = next
+                                if (toSend.t != "mm") break
+                            }
+                        }
+                    }
+                    writeEncryptedControl(out, encChannel, toSend)
+                }
+            } catch (_: Exception) {
+                // Socket closed or broken; reader loop handles disconnect state
+            }
+        }
+    }
+
+    private fun writeEncryptedControl(
+        out: DataOutputStream,
+        encChannel: EncryptedChannel,
+        msg: ControlMessage
+    ) {
+        val plain = FrameCodec.encodeJsonControl(msg)
+        val encrypted = encChannel.encrypt(plain)
+        FrameCodec.writeFrame(out, encrypted)
     }
 
     private fun startReaderLoop(input: DataInputStream, encChannel: EncryptedChannel) {
@@ -234,12 +282,21 @@ class RemoteDesktopClient {
                             val pkt = FrameCodec.decodeVideoFrame(plaintext) ?: continue
                             val bmp = BitmapFactory.decodeByteArray(pkt.jpegBytes, 0, pkt.jpegBytes.size, decodeOpts)
                                 ?: continue
+                            val imgW = if (pkt.imageWidth > 0) pkt.imageWidth else bmp.width
+                            val imgH = if (pkt.imageHeight > 0) pkt.imageHeight else bmp.height
+                            val screenW = if (pkt.screenWidth > 0) pkt.screenWidth else imgW
+                            val screenH = if (pkt.screenHeight > 0) pkt.screenHeight else imgH
+
+                            // Pre-wrap ImageBitmap on IO dispatcher to keep UI draw path lightweight
+                            val imageBitmap = bmp.asImageBitmap()
                             _frame.value = FrameSnapshot(
-                                bitmap = bmp,
-                                screenWidth = pkt.screenWidth,
-                                screenHeight = pkt.screenHeight,
-                                cursorXNorm = pkt.cursorXNorm / 10000f,
-                                cursorYNorm = pkt.cursorYNorm / 10000f,
+                                imageBitmap = imageBitmap,
+                                screenWidth = screenW,
+                                screenHeight = screenH,
+                                imageWidth = imgW,
+                                imageHeight = imgH,
+                                cursorXNorm = (pkt.cursorXNorm / 10000f).coerceIn(0f, 1f),
+                                cursorYNorm = (pkt.cursorYNorm / 10000f).coerceIn(0f, 1f),
                                 textFocused = pkt.textFocused
                             )
 
@@ -249,8 +306,8 @@ class RemoteDesktopClient {
                                 val current = _state.value
                                 if (current is ClientState.Connected) {
                                     _state.value = current.copy(
-                                        screenWidth = pkt.screenWidth,
-                                        screenHeight = pkt.screenHeight,
+                                        screenWidth = screenW,
+                                        screenHeight = screenH,
                                         fps = fpsCounter
                                     )
                                 }
@@ -290,19 +347,7 @@ class RemoteDesktopClient {
     }
 
     fun sendControl(msg: ControlMessage) {
-        scope.launch {
-            try {
-                val enc = channel ?: return@launch
-                val out = output ?: return@launch
-                val plain = FrameCodec.encodeJsonControl(msg)
-                val encrypted = enc.encrypt(plain)
-                synchronized(writeLock) {
-                    FrameCodec.writeFrame(out, encrypted)
-                }
-            } catch (_: Exception) {
-                // Socket may already be closing
-            }
-        }
+        outboundQueue?.trySend(msg)
     }
 
     fun sendMouseMove(normX: Double, normY: Double) =
@@ -334,23 +379,22 @@ class RemoteDesktopClient {
         sendControl(ControlMessage(t = "cfg", quality = quality, fps = fps, scale = scale, monitor = monitor))
 
     fun disconnect() {
+        _state.value = ClientState.Disconnected
         scope.launch {
             try {
-                val enc = channel
-                val out = output
-                if (enc != null && out != null) {
-                    val frame = enc.encrypt(FrameCodec.encodeJsonControl(ControlMessage(t = "bye", reason = "user")))
-                    synchronized(writeLock) { FrameCodec.writeFrame(out, frame) }
-                }
+                outboundQueue?.trySend(ControlMessage(t = "bye", reason = "user"))
             } catch (_: Exception) {}
             disconnectInternal()
-            _state.value = ClientState.Disconnected
         }
     }
 
     private fun disconnectInternal() {
         readerJob?.cancel()
         readerJob = null
+        writerJob?.cancel()
+        writerJob = null
+        outboundQueue?.close()
+        outboundQueue = null
         channel = null
         output = null
         try { socket?.close() } catch (_: Exception) {}
