@@ -21,6 +21,7 @@ Desenvolvido por **Maicon Nunes — Smells Like Tech**.
 - **Senha forte e fixa**: exige exatamente 12 caracteres contendo letras maiúsculas, minúsculas, números e caracteres especiais. A senha e a identidade do host ficam cifradas pelo Windows DPAPI e permanecem as mesmas entre execuções até serem alteradas. A senha **nunca** é embutida no QR Code.
 - **Conexão persistente no Android**: serviço em primeiro plano mantém a sessão ativa ao trocar de app ou desligar a tela, com notificação e ação para desconectar.
 - **Login com digital**: após o primeiro acesso por senha, o Android oferece biometria forte. A senha fica cifrada com AES-GCM e chave protegida pelo Android Keystore, exigindo autenticação biométrica a cada uso.
+- **Verificação automática de portas no Windows**: ao abrir, o servidor verifica portas TCP realmente livres na faixa dedicada `59420–59469`, evita portas de outros apps locais (como o Smells Like Tech AI Hub Studio) e mantém instância única (reabrir o atalho traz a janela da bandeja à frente).
 - **Execução na bandeja do Windows**: fechar a janela mantém o servidor ativo por padrão. O ícone da bandeja permite abrir, configurar, consultar atualizações ou sair de verdade; esse comportamento pode ser desativado em **Configurações**.
 - **Sobre e atualizações nos dois apps**: informações de versão e da Smells Like Tech, acesso ao portal e verificação sob demanda da release pública mais recente no GitHub.
 - **Segurança na rede local**:
@@ -28,9 +29,9 @@ Desenvolvido por **Maicon Nunes — Smells Like Tech**.
   - Autenticação mútua por **PBKDF2-HMAC-SHA256** (100.000 iterações) + **HMAC-SHA256**.
   - Tráfego inteiro (vídeo, mouse e teclado) cifrado com **AES-256-GCM** e contadores anti-replay.
   - Bloqueio automático de 30 segundos após 5 tentativas de senha incorretas.
-- **Tela em tempo real com zoom e tela cheia**:
-  - Transmissão fluida com cursor real do Windows (seta, mão, cursor de texto I-Beam).
-  - Zoom por gesto de pinça até **5x** (ou botões `-` / `100%` / `+`), ajuste **Tela inteira** (padrão, exibe 100% do monitor sem cortes) ou **Preencher**, tela cheia imersiva, rotação de tela, troca de monitor (multi-monitor) e 3 perfis de qualidade/FPS.
+- **Tela em tempo real com zoom, ajustes e tela cheia**:
+  - Transmissão fluida com cursor real do Windows (seta, mão, cursor de texto I-Beam) e renderização isolada para evitar travamentos ao girar a tela.
+  - Zoom por gesto de pinça até **5x** (ou botões `-` / `100%` / `+`), ajuste **Tela inteira** (padrão, exibe 100% do monitor sem cortes) ou **Preencher**, botão **Maximizar / Tela cheia** imersivo real com suporte a recortes de tela (cutouts), painel **Ajustes da sessão** (qualidade/FPS, exibição, toque/trackpad, orientação e monitores), rotação estável e gerenciamento de **PCs recentes** com exclusão individual ou total.
   - Em tela cheia, a barra superior se retrai automaticamente para **uma única linha fina**; toque nela ou arraste para baixo para abrir. A área da imagem do PC fica abaixo da barra, sem sobreposição.
   - **Botão Girar tela sempre visível**: fixo fora da rolagem horizontal quando a barra está aberta e também presente no canto superior direito quando ela está retraída, alternando entre paisagem e retrato a cada toque.
 - **Mouse no touch screen**:
@@ -44,7 +45,7 @@ Desenvolvido por **Maicon Nunes — Smells Like Tech**.
 
 ## Como usar
 
-1. Baixe `SLT-Desktop-Control-Remote-Windows-1.1.1.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.1.1.apk` no celular Android (8.0+).
+1. Baixe `SLT-Desktop-Control-Remote-Windows-1.1.2.exe` no PC Windows (10 ou 11 x64) e `SLT-Desktop-Control-Remote-Android-1.1.2.apk` no celular Android (8.0+).
 2. Execute o instalador Windows e deixe marcada a opção de atalho na área de trabalho.
 3. Conecte o PC e o celular na **mesma rede local (Wi-Fi / cabo no mesmo roteador)**.
 4. No PC, crie uma senha de **12 caracteres** (maiúsculas, minúsculas, números e especiais) e clique em **Iniciar Servidor e Gerar QR Code**. Nas próximas aberturas, a mesma senha e o servidor serão recuperados automaticamente. *(Se o Firewall do Windows bloquear a conexão local, use o botão **Firewall LAN** no app.)*

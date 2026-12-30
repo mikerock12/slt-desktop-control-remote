@@ -55,9 +55,26 @@ class BiometricCredentialStore(context: Context) {
     }
 
     fun remove(target: ConnectionTarget) {
+        prefs.edit()
+            .remove(ciphertextKey(target))
+            .remove(ivKey(target))
+            .apply()
+    }
+
+    fun removeAll() {
         prefs.edit().clear().apply()
-        val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        store.deleteEntry(KEY_ALIAS)
+        try {
+            val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (store.containsAlias(KEY_ALIAS)) {
+                store.deleteEntry(KEY_ALIAS)
+            }
+        } catch (_: Exception) {
+            // Keystore entry already absent or inaccessible
+        }
+    }
+
+    fun resetKeystore() {
+        removeAll()
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -83,7 +100,7 @@ class BiometricCredentialStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun targetId(target: ConnectionTarget): String {
+    fun targetId(target: ConnectionTarget): String {
         val identity = target.expectedFingerprint?.lowercase()
             ?: "${target.hosts.firstOrNull().orEmpty()}:${target.port}"
         return identity.replace(Regex("[^a-zA-Z0-9._:-]"), "_")

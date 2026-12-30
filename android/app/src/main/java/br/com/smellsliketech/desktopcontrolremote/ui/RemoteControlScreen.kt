@@ -3,6 +3,7 @@ package br.com.smellsliketech.desktopcontrolremote.ui
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
@@ -24,6 +25,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -53,25 +56,32 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -94,13 +104,33 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import br.com.smellsliketech.desktopcontrolremote.protocol.ClientState
+import br.com.smellsliketech.desktopcontrolremote.protocol.FrameSnapshot
+import br.com.smellsliketech.desktopcontrolremote.protocol.MonitorDescriptor
 import br.com.smellsliketech.desktopcontrolremote.protocol.RemoteDesktopClient
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private enum class InputMode { DIRECT_TOUCH, TRACKPAD }
+
+private data class QualityPresetOption(
+    val id: Int,
+    val label: String,
+    val subtitle: String,
+    val quality: Int,
+    val fps: Int,
+    val scale: Double
+)
+
+private val QualityPresets = listOf(
+    QualityPresetOption(0, "Rápida", "30 FPS · menor latência", quality = 50, fps = 30, scale = 0.65),
+    QualityPresetOption(1, "Balanceada", "24 FPS · recomendado", quality = 72, fps = 24, scale = 0.85),
+    QualityPresetOption(2, "Alta", "20 FPS · máxima nitidez", quality = 88, fps = 20, scale = 1.0)
+)
 
 @Composable
 fun RemoteControlScreen(
@@ -111,10 +141,8 @@ fun RemoteControlScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val configuration = LocalConfiguration.current
-
-    val frame by client.frame.collectAsState()
+    val latestSessionState by rememberUpdatedState(sessionState)
 
     var zoom by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
@@ -127,7 +155,10 @@ fun RemoteControlScreen(
     var fullscreen by remember { mutableStateOf(true) }
     var hudExpanded by remember { mutableStateOf(true) }
     var showKeyboardBar by remember { mutableStateOf(false) }
-    var qualityPreset by remember { mutableStateOf(1) } // 0=Rápida, 1=Balanceada, 2=Alta
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var qualityPreset by remember { mutableIntStateOf(1) } // 0=Rápida, 1=Balanceada, 2=Alta
+    var statusBanner by remember { mutableStateOf<String?>(null) }
+    var lastRotateClickMs by remember { mutableLongStateOf(0L) }
 
     // Sticky modifiers for special keys strip
     var modCtrl by remember { mutableStateOf(false) }
@@ -144,6 +175,10 @@ fun RemoteControlScreen(
 
     // Hidden EditText bridge for native Android soft keyboard (manual open only)
     var imeBridgeView by remember { mutableStateOf<RemoteImeEditText?>(null) }
+
+    fun showBanner(message: String) {
+        statusBanner = message
+    }
 
     fun openSoftKeyboard() {
         val view = imeBridgeView ?: return
@@ -166,10 +201,15 @@ fun RemoteControlScreen(
         }
     }
 
-    BackHandler(enabled = showKeyboardBar) {
-        closeSoftKeyboard()
+    BackHandler(enabled = showKeyboardBar || showSettingsDialog) {
+        if (showSettingsDialog) {
+            showSettingsDialog = false
+        } else {
+            closeSoftKeyboard()
+        }
     }
 
+    // Restore system bars and orientation ONLY when leaving RemoteControlScreen
     DisposableEffect(Unit) {
         onDispose {
             closeSoftKeyboard()
@@ -177,16 +217,20 @@ fun RemoteControlScreen(
                 WindowCompat.getInsetsController(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
             }
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    // Sync trackpad cursor with live PC cursor updates
-    LaunchedEffect(frame?.cursorXNorm, frame?.cursorYNorm) {
-        frame?.let {
-            if (inputMode == InputMode.DIRECT_TOUCH) {
-                trackpadX = it.cursorXNorm
-                trackpadY = it.cursorYNorm
-            }
+    // Apply immersive fullscreen mode without ever resetting requestedOrientation
+    LaunchedEffect(fullscreen, activity) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -198,21 +242,25 @@ fun RemoteControlScreen(
         }
     }
 
+    // Auto-clear brief status banner
+    LaunchedEffect(statusBanner) {
+        if (statusBanner != null) {
+            delay(1_800)
+            statusBanner = null
+        }
+    }
+
+    // Auto-collapse HUD once after 5 s when entering session in fullscreen
     LaunchedEffect(Unit) {
         delay(5_000)
-        if (fullscreen) {
+        if (fullscreen && !showSettingsDialog) {
             hudExpanded = false
         }
     }
 
-    LaunchedEffect(fullscreen) {
-        if (!fullscreen) {
-            hudExpanded = true
-        }
-    }
-
-    // Re-adjust whole PC screen after rotation, monitor switch or display-fit change
-    LaunchedEffect(configuration.orientation, sessionState.activeMonitor) {
+    // Re-adjust whole PC screen after rotation, canvas orientation flip or monitor switch
+    val isLandscapeCanvas = canvasSize.width > canvasSize.height
+    LaunchedEffect(configuration.orientation, isLandscapeCanvas, sessionState.activeMonitor) {
         zoom = 1f
         panX = 0f
         panY = 0f
@@ -234,38 +282,42 @@ fun RemoteControlScreen(
         }
     }
 
-    // Apply immersive fullscreen mode
-    DisposableEffect(fullscreen, activity) {
-        val window = activity?.window
-        if (window != null) {
-            val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (fullscreen) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        onDispose {
-            if (window != null) {
-                WindowCompat.getInsetsController(window, window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-            }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
+    fun currentAspectSize(): Pair<Int, Int> {
+        val f = client.frame.value
+        return resolveFrameAspectSize(
+            screenWidth = f?.screenWidth ?: latestSessionState.screenWidth,
+            screenHeight = f?.screenHeight ?: latestSessionState.screenHeight,
+            imageWidth = f?.imageWidth ?: latestSessionState.screenWidth,
+            imageHeight = f?.imageHeight ?: latestSessionState.screenHeight
+        )
     }
 
     fun computeDisplayRect(vw: Float, vh: Float, imgW: Int, imgH: Int): RemoteDisplayRect =
         computeRemoteDisplayRect(vw, vh, imgW, imgH, zoom, panX, panY, fillScreen)
 
+    fun updatePan(deltaX: Float, deltaY: Float) {
+        val (aw, ah) = currentAspectSize()
+        val (cx, cy) = clampRemotePan(
+            viewWidth = canvasSize.width.toFloat(),
+            viewHeight = canvasSize.height.toFloat(),
+            imageWidth = aw,
+            imageHeight = ah,
+            zoom = zoom,
+            panX = panX + deltaX,
+            panY = panY + deltaY,
+            fillScreen = fillScreen
+        )
+        panX = cx
+        panY = cy
+    }
+
     fun screenToNormalized(pos: Offset): Pair<Double, Double> {
-        val f = frame
+        val (aw, ah) = currentAspectSize()
         val rect = computeDisplayRect(
             canvasSize.width.toFloat(),
             canvasSize.height.toFloat(),
-            f?.screenWidth ?: sessionState.screenWidth,
-            f?.screenHeight ?: sessionState.screenHeight
+            aw,
+            ah
         )
         return rect.toNormalized(pos.x, pos.y)
     }
@@ -276,17 +328,68 @@ fun RemoteControlScreen(
             zoom = 1f
             panX = 0f
             panY = 0f
+        } else {
+            updatePan(0f, 0f)
         }
     }
 
+    fun applyQualityPreset(presetId: Int) {
+        val preset = QualityPresets.firstOrNull { it.id == presetId } ?: QualityPresets[1]
+        qualityPreset = preset.id
+        client.sendStreamConfig(quality = preset.quality, fps = preset.fps, scale = preset.scale)
+        showBanner("Qualidade: ${preset.label} (${preset.subtitle})")
+    }
+
+    fun toggleFullscreen(enable: Boolean = !fullscreen) {
+        fullscreen = enable
+        if (enable) {
+            hudExpanded = false
+            showBanner("Tela cheia ativada · toque na linha no topo para abrir a barra")
+        } else {
+            hudExpanded = true
+            showBanner("Tela cheia desativada")
+        }
+    }
+
+    fun toggleFillScreen(enable: Boolean = !fillScreen) {
+        fillScreen = enable
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        showBanner(if (enable) "Ajuste: Preencher tela" else "Ajuste: Tela inteira (sem cortes)")
+    }
+
+    fun toggleInputMode(mode: InputMode) {
+        inputMode = mode
+        dragLock = false
+        if (mode == InputMode.TRACKPAD) {
+            client.frame.value?.let {
+                trackpadX = it.cursorXNorm
+                trackpadY = it.cursorYNorm
+            }
+        }
+        showBanner(if (mode == InputMode.DIRECT_TOUCH) "Modo: Toque direto" else "Modo: Trackpad")
+    }
+
     fun rotateScreen() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRotateClickMs < 350L) return
+        lastRotateClickMs = now
         zoom = 1f
         panX = 0f
         panY = 0f
         activity?.requestedOrientation = nextScreenOrientation(configuration.orientation)
     }
 
-    val topBarReserve = if (hudExpanded) 60.dp else 32.dp
+    fun resetAutoOrientation() {
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        showBanner("Orientação automática (sensor) ativada")
+    }
+
+    val topBarReserve = if (hudExpanded) 60.dp else 26.dp
 
     Box(
         modifier = Modifier
@@ -331,9 +434,17 @@ fun RemoteControlScreen(
                 .padding(top = topBarReserve)
                 .imePadding()
                 .onSizeChanged { canvasSize = it }
+                .clipToBounds()
         ) {
-            // Interactive Live PC Screen Canvas
-            Canvas(
+            // Isolated video canvas: only this leaf composable redraws on incoming frames
+            RemoteVideoCanvas(
+                frameFlow = client.frame,
+                zoom = zoom,
+                panX = panX,
+                panY = panY,
+                fillScreen = fillScreen,
+                ripplePos = ripplePos,
+                rippleColor = rippleColor,
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(inputMode, dragLock) {
@@ -363,14 +474,12 @@ fun RemoteControlScreen(
                                 val activePointers = event.changes.filter { it.pressed }
 
                                 if (activePointers.isEmpty()) {
-                                    // Gesture ended
                                     val elapsed = System.currentTimeMillis() - downTime
                                     if (draggingLeft) {
                                         val (nx, ny) = screenToNormalized(prevPos)
                                         client.sendMouseUp(0, nx, ny)
                                     } else if (!multiTouchUsed && !longPressTriggered && !moved) {
                                         if (elapsed >= 450L) {
-                                            // Long press -> Right click
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             rippleColor = SltColors.WarnAmber
                                             ripplePos = downPos
@@ -381,7 +490,6 @@ fun RemoteControlScreen(
                                                 client.sendMouseClick(1, 1, trackpadX.toDouble(), trackpadY.toDouble())
                                             }
                                         } else {
-                                            // Single or double click
                                             val isDouble = (downTime - lastTapTime) < 300L &&
                                                 hypot(downPos.x - lastTapPos.x, downPos.y - lastTapPos.y) < 48f
                                             rippleColor = SltColors.AccentOrange
@@ -406,16 +514,11 @@ fun RemoteControlScreen(
                                     val centroid = event.calculateCentroid(useCurrent = true)
 
                                     if (abs(zoomChange - 1f) > 0.015f) {
-                                        // Pinch-to-zoom smoothly
                                         applyZoom(zoom * zoomChange)
-                                        panX += panChange.x
-                                        panY += panChange.y
-                                    } else if (zoom > 1.05f || (fillScreen && zoom > 1.001f)) {
-                                        // Two-finger pan when zoomed in
-                                        panX += panChange.x
-                                        panY += panChange.y
+                                        updatePan(panChange.x, panChange.y)
+                                    } else if (zoom > 1.05f || fillScreen) {
+                                        updatePan(panChange.x, panChange.y)
                                     } else {
-                                        // Two-finger vertical/horizontal scroll on PC
                                         scrollAccumY += panChange.y
                                         scrollAccumX += panChange.x
                                         if (abs(scrollAccumY) >= 18f || abs(scrollAccumX) >= 18f) {
@@ -440,7 +543,6 @@ fun RemoteControlScreen(
                                     }
 
                                     if (!moved && !longPressTriggered && !draggingLeft && elapsed >= 480L) {
-                                        // Live long-press triggers right-click immediately with haptic cue
                                         longPressTriggered = true
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         rippleColor = SltColors.WarnAmber
@@ -466,11 +568,8 @@ fun RemoteControlScreen(
                                             val (nx, ny) = screenToNormalized(p.position)
                                             client.sendMouseMove(nx, ny)
                                         } else if (zoom > 1.05f) {
-                                            // Smooth 1-finger pan when zoomed in (direct touch)
-                                            panX += delta.x
-                                            panY += delta.y
+                                            updatePan(delta.x, delta.y)
                                         } else {
-                                            // Direct touch move drags cursor smoothly
                                             val (nx, ny) = screenToNormalized(p.position)
                                             client.sendMouseMove(nx, ny)
                                         }
@@ -480,94 +579,47 @@ fun RemoteControlScreen(
                             }
                         }
                     }
-            ) {
-                val currentFrame = frame
-                if (currentFrame != null) {
-                    val rect = computeDisplayRect(
-                        size.width,
-                        size.height,
-                        currentFrame.screenWidth,
-                        currentFrame.screenHeight
-                    )
-                    drawImage(
-                        image = currentFrame.bitmap.asImageBitmap(),
-                        dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
-                        dstSize = IntSize(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1))
-                    )
-                }
+            )
 
-                ripplePos?.let { rp ->
-                    drawCircle(
-                        color = rippleColor.copy(alpha = 0.45f),
-                        radius = 22.dp.toPx(),
-                        center = rp
-                    )
-                }
-            }
-
-            // Waiting for first frame overlay
-            if (frame == null) {
-                Surface(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = SltColors.BgCard.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
-                        text = "Recebendo tela criptografada de ${sessionState.pcName}…",
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                        color = SltColors.TextPrimary,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
+            // Waiting for first frame overlay (recomposes only once when first frame arrives)
+            WaitingFirstFrameOverlay(
+                frameFlow = client.frame,
+                pcName = sessionState.pcName,
+                modifier = Modifier.align(Alignment.Center)
+            )
 
             // Optional semi-transparent shortcut near focused PC text field; never auto-opens
-            val currentFrame = frame
-            if (currentFrame != null && currentFrame.textFocused && !showKeyboardBar) {
-                val rect = computeDisplayRect(
-                    canvasSize.width.toFloat(),
-                    canvasSize.height.toFloat(),
-                    currentFrame.screenWidth,
-                    currentFrame.screenHeight
+            if (!showKeyboardBar) {
+                TextFocusShortcutOverlay(
+                    frameFlow = client.frame,
+                    canvasSize = canvasSize,
+                    zoom = zoom,
+                    panX = panX,
+                    panY = panY,
+                    fillScreen = fillScreen,
+                    onOpenKeyboard = { openSoftKeyboard() }
                 )
-                val btnW = with(density) { 112.dp.toPx() }
-                val btnH = with(density) { 38.dp.toPx() }
-                val margin = with(density) { 8.dp.toPx() }
-                val cursorX = rect.left + currentFrame.cursorXNorm * rect.width
-                val cursorY = rect.top + currentFrame.cursorYNorm * rect.height
-                var targetX = cursorX + with(density) { 20.dp.toPx() }
-                if (targetX + btnW > canvasSize.width - margin) {
-                    targetX = cursorX - btnW - with(density) { 20.dp.toPx() }
-                }
-                val x = targetX.coerceIn(margin, (canvasSize.width - btnW - margin).coerceAtLeast(margin))
-                val y = (cursorY - btnH / 2f).coerceIn(margin, (canvasSize.height - btnH - margin).coerceAtLeast(margin))
+            }
 
+            // Brief feedback banner when changing settings / fullscreen / mode
+            AnimatedVisibility(
+                visible = statusBanner != null,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
+            ) {
                 Surface(
-                    color = SltColors.BgCard.copy(alpha = 0.56f),
-                    shape = RoundedCornerShape(19.dp),
-                    modifier = Modifier
-                        .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                        .border(1.dp, SltColors.AccentOrange.copy(alpha = 0.55f), RoundedCornerShape(19.dp))
-                        .clickable { openSoftKeyboard() }
+                    color = SltColors.BgCard.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.border(1.dp, SltColors.AccentOrange.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Filled.Keyboard,
-                            contentDescription = null,
-                            tint = SltColors.AccentOrange,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Teclado",
-                            color = SltColors.TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    Text(
+                        text = statusBanner.orEmpty(),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        color = SltColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }
@@ -585,7 +637,7 @@ fun RemoteControlScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .width(160.dp)
-                        .height(20.dp)
+                        .height(22.dp)
                         .pointerInput(Unit) {
                             val slopPx = viewConfiguration.touchSlop
                             awaitEachGesture {
@@ -618,7 +670,7 @@ fun RemoteControlScreen(
                 }
 
                 Surface(
-                    color = SltColors.BgCard.copy(alpha = 0.52f),
+                    color = SltColors.BgCard.copy(alpha = 0.56f),
                     shape = CircleShape,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -655,14 +707,15 @@ fun RemoteControlScreen(
                             HudChip(
                                 label = "${sessionState.fps} FPS",
                                 active = false,
-                                onClick = { }
+                                onClick = { showSettingsDialog = true }
                             )
 
                             // Input mode switch (Direct Touch vs Trackpad)
                             HudIconButton(
                                 onClick = {
-                                    inputMode = if (inputMode == InputMode.DIRECT_TOUCH) InputMode.TRACKPAD else InputMode.DIRECT_TOUCH
-                                    dragLock = false
+                                    toggleInputMode(
+                                        if (inputMode == InputMode.DIRECT_TOUCH) InputMode.TRACKPAD else InputMode.DIRECT_TOUCH
+                                    )
                                 },
                                 icon = {
                                     Icon(
@@ -676,7 +729,10 @@ fun RemoteControlScreen(
                             // Drag lock toggle (for selecting text / moving windows in Direct Touch)
                             if (inputMode == InputMode.DIRECT_TOUCH) {
                                 HudIconButton(
-                                    onClick = { dragLock = !dragLock },
+                                    onClick = {
+                                        dragLock = !dragLock
+                                        showBanner(if (dragLock) "Modo arrastar ativado" else "Modo arrastar desativado")
+                                    },
                                     icon = {
                                         Icon(
                                             imageVector = Icons.Filled.OpenWith,
@@ -718,21 +774,16 @@ fun RemoteControlScreen(
                             HudChip(
                                 label = if (fillScreen) "Preencher" else "Tela inteira",
                                 active = fillScreen,
-                                onClick = {
-                                    fillScreen = !fillScreen
-                                    zoom = 1f
-                                    panX = 0f
-                                    panY = 0f
-                                }
+                                onClick = { toggleFillScreen() }
                             )
 
-                            // Fullscreen toggle
+                            // Fullscreen / Maximize toggle
                             HudIconButton(
-                                onClick = { fullscreen = !fullscreen },
+                                onClick = { toggleFullscreen() },
                                 icon = {
                                     Icon(
                                         imageVector = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                        contentDescription = "Tela cheia",
+                                        contentDescription = if (fullscreen) "Sair da tela cheia" else "Maximizar tela",
                                         tint = if (fullscreen) SltColors.AccentOrange else SltColors.TextPrimary
                                     )
                                 }
@@ -746,22 +797,22 @@ fun RemoteControlScreen(
                                         val curIdx = list.indexOfFirst { it.id == sessionState.activeMonitor }.coerceAtLeast(0)
                                         val nextMon = list[(curIdx + 1) % list.size]
                                         client.sendStreamConfig(monitor = nextMon.id)
+                                        showBanner("Monitor: ${nextMon.name}")
                                     },
                                     icon = { Icon(Icons.Filled.DesktopWindows, contentDescription = "Trocar monitor", tint = SltColors.TextPrimary) }
                                 )
                             }
 
-                            // Quality preset cycle (Rápida / Balanceada / Alta)
+                            // Session Settings dialog (Quality, Display Fit, Fullscreen, Input, Orientation, Monitor)
                             HudIconButton(
-                                onClick = {
-                                    qualityPreset = (qualityPreset + 1) % 3
-                                    when (qualityPreset) {
-                                        0 -> client.sendStreamConfig(quality = 50, fps = 30, scale = 0.65)
-                                        1 -> client.sendStreamConfig(quality = 72, fps = 24, scale = 0.85)
-                                        2 -> client.sendStreamConfig(quality = 88, fps = 20, scale = 1.0)
-                                    }
-                                },
-                                icon = { Icon(Icons.Filled.Tune, contentDescription = "Qualidade do vídeo", tint = SltColors.TextPrimary) }
+                                onClick = { showSettingsDialog = true },
+                                icon = {
+                                    Icon(
+                                        Icons.Filled.Tune,
+                                        contentDescription = "Ajustes da sessão",
+                                        tint = if (showSettingsDialog) SltColors.AccentOrange else SltColors.TextPrimary
+                                    )
+                                }
                             )
 
                             // Disconnect
@@ -841,6 +892,369 @@ fun RemoteControlScreen(
                     KeyPill("Fechar ✕") { closeSoftKeyboard() }
                 }
             }
+        }
+
+        if (showSettingsDialog) {
+            SessionSettingsDialog(
+                qualityPreset = qualityPreset,
+                fillScreen = fillScreen,
+                fullscreen = fullscreen,
+                inputMode = inputMode,
+                zoom = zoom,
+                monitors = sessionState.monitors,
+                activeMonitor = sessionState.activeMonitor,
+                onSelectQuality = { applyQualityPreset(it) },
+                onSelectFillScreen = { toggleFillScreen(it) },
+                onToggleFullscreen = {
+                    showSettingsDialog = false
+                    toggleFullscreen(it)
+                },
+                onSelectInputMode = { toggleInputMode(it) },
+                onRotateNow = {
+                    showSettingsDialog = false
+                    rotateScreen()
+                },
+                onAutoOrientation = {
+                    showSettingsDialog = false
+                    resetAutoOrientation()
+                },
+                onSelectMonitor = { monitor ->
+                    client.sendStreamConfig(monitor = monitor.id)
+                    showBanner("Monitor: ${monitor.name}")
+                },
+                onResetZoom = {
+                    applyZoom(1f)
+                    showBanner("Zoom redefinido para 100%")
+                },
+                onDismiss = { showSettingsDialog = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoteVideoCanvas(
+    frameFlow: StateFlow<FrameSnapshot?>,
+    zoom: Float,
+    panX: Float,
+    panY: Float,
+    fillScreen: Boolean,
+    ripplePos: Offset?,
+    rippleColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val currentFrame by frameFlow.collectAsState()
+    Canvas(modifier = modifier.clipToBounds()) {
+        val frame = currentFrame
+        if (frame != null && size.width > 0f && size.height > 0f) {
+            val img = frame.imageBitmap
+            val (aspectW, aspectH) = resolveFrameAspectSize(
+                frame.screenWidth,
+                frame.screenHeight,
+                img.width,
+                img.height
+            )
+            val rect = computeRemoteDisplayRect(
+                viewWidth = size.width,
+                viewHeight = size.height,
+                imageWidth = aspectW,
+                imageHeight = aspectH,
+                zoom = zoom,
+                panX = panX,
+                panY = panY,
+                fillScreen = fillScreen
+            )
+            drawImage(
+                image = img,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(img.width, img.height),
+                dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+                dstSize = IntSize(
+                    rect.width.roundToInt().coerceAtLeast(1),
+                    rect.height.roundToInt().coerceAtLeast(1)
+                )
+            )
+        }
+
+        ripplePos?.let { rp ->
+            drawCircle(
+                color = rippleColor.copy(alpha = 0.45f),
+                radius = 22.dp.toPx(),
+                center = rp
+            )
+        }
+    }
+}
+
+@Composable
+private fun WaitingFirstFrameOverlay(
+    frameFlow: StateFlow<FrameSnapshot?>,
+    pcName: String,
+    modifier: Modifier = Modifier
+) {
+    val isWaiting by remember(frameFlow) {
+        frameFlow.map { it == null }.distinctUntilChanged()
+    }.collectAsState(initial = frameFlow.value == null)
+
+    if (isWaiting) {
+        Surface(
+            modifier = modifier,
+            color = SltColors.BgCard.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text(
+                text = "Recebendo tela criptografada de $pcName…",
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                color = SltColors.TextPrimary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun TextFocusShortcutOverlay(
+    frameFlow: StateFlow<FrameSnapshot?>,
+    canvasSize: IntSize,
+    zoom: Float,
+    panX: Float,
+    panY: Float,
+    fillScreen: Boolean,
+    onOpenKeyboard: () -> Unit
+) {
+    val density = LocalDensity.current
+    val currentFrame by frameFlow.collectAsState()
+    val frame = currentFrame ?: return
+    if (!frame.textFocused || canvasSize.width <= 0 || canvasSize.height <= 0) return
+
+    val (aspectW, aspectH) = resolveFrameAspectSize(
+        frame.screenWidth,
+        frame.screenHeight,
+        frame.imageWidth,
+        frame.imageHeight
+    )
+    val rect = computeRemoteDisplayRect(
+        viewWidth = canvasSize.width.toFloat(),
+        viewHeight = canvasSize.height.toFloat(),
+        imageWidth = aspectW,
+        imageHeight = aspectH,
+        zoom = zoom,
+        panX = panX,
+        panY = panY,
+        fillScreen = fillScreen
+    )
+    val btnW = with(density) { 112.dp.toPx() }
+    val btnH = with(density) { 38.dp.toPx() }
+    val margin = with(density) { 8.dp.toPx() }
+    val cursorX = rect.left + frame.cursorXNorm * rect.width
+    val cursorY = rect.top + frame.cursorYNorm * rect.height
+    var targetX = cursorX + with(density) { 20.dp.toPx() }
+    if (targetX + btnW > canvasSize.width - margin) {
+        targetX = cursorX - btnW - with(density) { 20.dp.toPx() }
+    }
+    val x = targetX.coerceIn(margin, (canvasSize.width - btnW - margin).coerceAtLeast(margin))
+    val y = (cursorY - btnH / 2f).coerceIn(margin, (canvasSize.height - btnH - margin).coerceAtLeast(margin))
+
+    Surface(
+        color = SltColors.BgCard.copy(alpha = 0.56f),
+        shape = RoundedCornerShape(19.dp),
+        modifier = Modifier
+            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+            .border(1.dp, SltColors.AccentOrange.copy(alpha = 0.55f), RoundedCornerShape(19.dp))
+            .clickable(onClick = onOpenKeyboard)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.Keyboard,
+                contentDescription = null,
+                tint = SltColors.AccentOrange,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "Teclado",
+                color = SltColors.TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionSettingsDialog(
+    qualityPreset: Int,
+    fillScreen: Boolean,
+    fullscreen: Boolean,
+    inputMode: InputMode,
+    zoom: Float,
+    monitors: List<MonitorDescriptor>,
+    activeMonitor: Int,
+    onSelectQuality: (Int) -> Unit,
+    onSelectFillScreen: (Boolean) -> Unit,
+    onToggleFullscreen: (Boolean) -> Unit,
+    onSelectInputMode: (InputMode) -> Unit,
+    onRotateNow: () -> Unit,
+    onAutoOrientation: () -> Unit,
+    onSelectMonitor: (MonitorDescriptor) -> Unit,
+    onResetZoom: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SltColors.BgCard,
+        titleContentColor = SltColors.TextPrimary,
+        textContentColor = SltColors.TextSecondary,
+        title = { Text("Ajustes da sessão", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("QUALIDADE DO VÍDEO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SltColors.AccentOrange)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QualityPresets.forEach { preset ->
+                        SettingsOptionChip(
+                            label = preset.label,
+                            selected = qualityPreset == preset.id,
+                            onClick = { onSelectQuality(preset.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                val selectedPreset = QualityPresets.firstOrNull { it.id == qualityPreset } ?: QualityPresets[1]
+                Text(
+                    text = "Atual: ${selectedPreset.label} (${selectedPreset.subtitle})",
+                    fontSize = 11.sp,
+                    color = SltColors.TextSecondary
+                )
+
+                HorizontalDivider(color = SltColors.Border)
+
+                Text("EXIBIÇÃO E TELA CHEIA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SltColors.AccentOrange)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsOptionChip(
+                        label = "Tela inteira",
+                        selected = !fillScreen,
+                        onClick = { onSelectFillScreen(false) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsOptionChip(
+                        label = "Preencher",
+                        selected = fillScreen,
+                        onClick = { onSelectFillScreen(true) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsOptionChip(
+                        label = if (fullscreen) "Tela cheia: Ativa" else "Maximizar tela",
+                        selected = fullscreen,
+                        onClick = { onToggleFullscreen(!fullscreen) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsOptionChip(
+                        label = "Zoom ${(zoom * 100).roundToInt()}%",
+                        selected = zoom > 1.01f,
+                        onClick = onResetZoom,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                HorizontalDivider(color = SltColors.Border)
+
+                Text("CONTROLE E ORIENTAÇÃO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SltColors.AccentOrange)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsOptionChip(
+                        label = "Toque direto",
+                        selected = inputMode == InputMode.DIRECT_TOUCH,
+                        onClick = { onSelectInputMode(InputMode.DIRECT_TOUCH) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsOptionChip(
+                        label = "Trackpad",
+                        selected = inputMode == InputMode.TRACKPAD,
+                        onClick = { onSelectInputMode(InputMode.TRACKPAD) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = onRotateNow, modifier = Modifier.weight(1f)) {
+                        Text("Girar tela", color = SltColors.TextPrimary, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onAutoOrientation, modifier = Modifier.weight(1f)) {
+                        Text("Automática", color = SltColors.TextPrimary, fontSize = 12.sp)
+                    }
+                }
+
+                if (monitors.size > 1) {
+                    HorizontalDivider(color = SltColors.Border)
+                    Text("MONITOR DO PC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SltColors.AccentOrange)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        monitors.forEach { mon ->
+                            SettingsOptionChip(
+                                label = "${mon.name} (${mon.width}×${mon.height})",
+                                selected = mon.id == activeMonitor,
+                                onClick = { onSelectMonitor(mon) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fechar", color = SltColors.AccentOrange, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun SettingsOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = if (selected) SltColors.AccentOrange else SltColors.BgCardAlt,
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+            .border(1.dp, if (selected) SltColors.AccentOrange else SltColors.Border, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) SltColors.BgDeep else SltColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
         }
     }
 }

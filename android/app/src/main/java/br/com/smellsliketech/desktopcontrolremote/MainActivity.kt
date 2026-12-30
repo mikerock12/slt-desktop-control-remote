@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import br.com.smellsliketech.desktopcontrolremote.protocol.ClientState
 import br.com.smellsliketech.desktopcontrolremote.protocol.ConnectionTarget
@@ -46,6 +49,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         credentialStore = BiometricCredentialStore(this)
 
         setContent {
@@ -90,7 +99,6 @@ class MainActivity : FragmentActivity() {
                     pendingPassword = if (fromBiometric) null else password
                     authInProgress = true
                     requestNotificationPermission()
-                    RemoteSessionService.start(this@MainActivity)
                     scope.launch {
                         client.connect(target, password)
                     }
@@ -127,8 +135,12 @@ class MainActivity : FragmentActivity() {
                                             requireNotNull(result.cryptoObject)
                                         )
                                         connect(target, password, fromBiometric = true)
-                                    } catch (_: Exception) {
-                                        credentialStore.remove(target)
+                                    } catch (e: Exception) {
+                                        if (e is KeyPermanentlyInvalidatedException) {
+                                            credentialStore.resetKeystore()
+                                        } else {
+                                            credentialStore.remove(target)
+                                        }
                                         credentialVersion++
                                         authInProgress = false
                                         authError = "A digital mudou ou a credencial expirou. Digite a senha do PC para cadastrá-la novamente."
@@ -137,8 +149,12 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                         prompt.authenticate(biometricPromptInfo(false), credentialStore.decryptionCryptoObject(target))
-                    } catch (_: Exception) {
-                        credentialStore.remove(target)
+                    } catch (e: Exception) {
+                        if (e is KeyPermanentlyInvalidatedException) {
+                            credentialStore.resetKeystore()
+                        } else {
+                            credentialStore.remove(target)
+                        }
                         credentialVersion++
                         authInProgress = false
                         authError = "Não foi possível abrir o login biométrico. Digite a senha do PC."
@@ -151,6 +167,28 @@ class MainActivity : FragmentActivity() {
                     if (credentialStore.hasCredential(target) && credentialStore.canAuthenticate()) {
                         startBiometricLogin(target)
                     }
+                }
+
+                fun deleteRecentTarget(target: ConnectionTarget) {
+                    val updated = removeRecentTarget(this@MainActivity, target)
+                    recentTargets = updated
+                    if (RecentTargetsStore.shouldDeleteBiometricCredential(updated, target) { credentialStore.targetId(it) }) {
+                        credentialStore.remove(target)
+                        credentialVersion++
+                    }
+                    if (pendingTarget != null && RecentTargetsStore.isSameEntry(pendingTarget!!, target)) {
+                        pendingTarget = null
+                        authError = null
+                    }
+                    Toast.makeText(this@MainActivity, "${target.name} removido dos recentes.", Toast.LENGTH_SHORT).show()
+                }
+
+                fun clearAllRecentTargets() {
+                    clearRecentTargets(this@MainActivity)
+                    recentTargets = emptyList()
+                    credentialStore.removeAll()
+                    credentialVersion++
+                    Toast.makeText(this@MainActivity, "Lista de PCs recentes limpa.", Toast.LENGTH_SHORT).show()
                 }
 
                 fun enrollBiometric(target: ConnectionTarget, password: String) {
@@ -198,6 +236,8 @@ class MainActivity : FragmentActivity() {
                     when (val state = clientState) {
                         is ClientState.Connected -> {
                             wasConnected = true
+                            // Start foreground service only once authenticated to prevent fast-fail FGS ANR
+                            RemoteSessionService.start(this@MainActivity)
                             val target = pendingTarget ?: connectedTarget
                             if (target != null) {
                                 val savedTarget = target.copy(name = state.pcName)
@@ -217,7 +257,10 @@ class MainActivity : FragmentActivity() {
                             authError = state.message
                             authInProgress = false
                             pendingPassword = null
-                            RemoteSessionService.stop(this@MainActivity)
+                            if (wasConnected) {
+                                wasConnected = false
+                                RemoteSessionService.stop(this@MainActivity)
+                            }
                         }
                         is ClientState.Disconnected -> {
                             if (wasConnected) {
@@ -271,7 +314,9 @@ class MainActivity : FragmentActivity() {
                                 if (granted) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
                             },
                             onManualTargetSelected = { selectTarget(it) },
-                            onRecentSelected = { selectTarget(it) }
+                            onRecentSelected = { selectTarget(it) },
+                            onRecentDelete = { deleteRecentTarget(it) },
+                            onClearAllRecents = { clearAllRecentTargets() }
                         )
                     }
                 }
@@ -326,19 +371,33 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        private fun saveRecentTarget(context: Context, target: ConnectionTarget): List<ConnectionTarget> {
-            val existing = loadRecentTargets(context).filterNot {
-                it.hosts.firstOrNull() == target.hosts.firstOrNull() && it.port == target.port
-            }
-            val updated = (listOf(target) + existing).take(5)
+        private fun persistRecentTargets(context: Context, targets: List<ConnectionTarget>) {
             val serialized = json.encodeToString(
-                updated.map { SavedTarget(it.name, it.hosts, it.port, it.expectedFingerprint) }
+                targets.map { SavedTarget(it.name, it.hosts, it.port, it.expectedFingerprint) }
             )
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_LIST, serialized)
                 .apply()
+        }
+
+        private fun saveRecentTarget(context: Context, target: ConnectionTarget): List<ConnectionTarget> {
+            val updated = RecentTargetsStore.upsertRecentTarget(loadRecentTargets(context), target, maxItems = 5)
+            persistRecentTargets(context, updated)
             return updated
+        }
+
+        private fun removeRecentTarget(context: Context, target: ConnectionTarget): List<ConnectionTarget> {
+            val updated = RecentTargetsStore.removeRecentTarget(loadRecentTargets(context), target)
+            persistRecentTargets(context, updated)
+            return updated
+        }
+
+        private fun clearRecentTargets(context: Context) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_LIST)
+                .apply()
         }
     }
 }

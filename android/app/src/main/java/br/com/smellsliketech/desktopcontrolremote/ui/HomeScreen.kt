@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -67,10 +69,14 @@ fun HomeScreen(
     hasBiometricCredential: (ConnectionTarget) -> Boolean,
     onScanQrClick: () -> Unit,
     onManualTargetSelected: (ConnectionTarget) -> Unit,
-    onRecentSelected: (ConnectionTarget) -> Unit
+    onRecentSelected: (ConnectionTarget) -> Unit,
+    onRecentDelete: (ConnectionTarget) -> Unit = {},
+    onClearAllRecents: () -> Unit = {}
 ) {
     var showManual by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var targetToDelete by remember { mutableStateOf<ConnectionTarget?>(null) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
     var manualHost by remember { mutableStateOf("192.168.1.") }
     var manualPort by remember { mutableStateOf(ProtocolConstants.DEFAULT_PORT.toString()) }
 
@@ -79,6 +85,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(SltColors.BgDeep)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -235,12 +242,23 @@ fun HomeScreen(
 
         // Recent Computers
         if (recentTargets.isNotEmpty()) {
-            Text(
-                text = "COMPUTADORES RECENTES",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = SltColors.TextSecondary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "COMPUTADORES RECENTES",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SltColors.TextSecondary
+                )
+                if (recentTargets.size > 1) {
+                    TextButton(onClick = { showClearAllConfirm = true }) {
+                        Text("Limpar todos", fontSize = 11.sp, color = SltColors.DangerRed)
+                    }
+                }
+            }
 
             recentTargets.forEach { target ->
                 Surface(
@@ -252,7 +270,7 @@ fun HomeScreen(
                         .clickable { onRecentSelected(target) }
                 ) {
                     Row(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -276,6 +294,15 @@ fun HomeScreen(
                                 Icon(Icons.Filled.Fingerprint, contentDescription = "Login com digital ativado", tint = SltColors.OkGreen, modifier = Modifier.size(20.dp))
                             } else {
                                 Icon(Icons.Filled.Lock, contentDescription = "Senha necessária", tint = SltColors.AccentOrange, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(onClick = { targetToDelete = target }) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = "Excluir ${target.name}",
+                                    tint = SltColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
@@ -311,6 +338,73 @@ fun HomeScreen(
 
     if (showAbout) {
         AboutDialog(onDismiss = { showAbout = false })
+    }
+
+    val pendingDelete = targetToDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { targetToDelete = null },
+            containerColor = SltColors.BgCard,
+            titleContentColor = SltColors.TextPrimary,
+            textContentColor = SltColors.TextSecondary,
+            title = { Text("Excluir PC recente?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remover ${pendingDelete.name} (${pendingDelete.hosts.firstOrNull().orEmpty()}:${pendingDelete.port}) da lista de computadores recentes?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRecentDelete(pendingDelete)
+                        targetToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SltColors.DangerRed,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Excluir", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { targetToDelete = null }) {
+                    Text("Cancelar", color = SltColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAllConfirm = false },
+            containerColor = SltColors.BgCard,
+            titleContentColor = SltColors.TextPrimary,
+            textContentColor = SltColors.TextSecondary,
+            title = { Text("Limpar todos os PCs recentes?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Todos os computadores recentes e credenciais biométricas salvas neste aparelho serão removidos.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllRecents()
+                        showClearAllConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SltColors.DangerRed,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Limpar todos", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllConfirm = false }) {
+                    Text("Cancelar", color = SltColors.TextSecondary)
+                }
+            }
+        )
     }
 }
 

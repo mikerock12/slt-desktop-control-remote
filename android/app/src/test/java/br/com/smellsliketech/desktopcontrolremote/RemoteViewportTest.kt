@@ -2,8 +2,10 @@ package br.com.smellsliketech.desktopcontrolremote
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import br.com.smellsliketech.desktopcontrolremote.ui.clampRemotePan
 import br.com.smellsliketech.desktopcontrolremote.ui.computeRemoteDisplayRect
 import br.com.smellsliketech.desktopcontrolremote.ui.nextScreenOrientation
+import br.com.smellsliketech.desktopcontrolremote.ui.resolveFrameAspectSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,5 +88,16 @@ class RemoteViewportTest {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
             nextScreenOrientation(Configuration.ORIENTATION_UNDEFINED)
         )
+    }
+
+    @Test
+    fun aspectSizeFallbackAndPanClampPreventDistortion() {
+        assertEquals(1920 to 1080, resolveFrameAspectSize(1920, 1080, 1280, 720))
+        assertEquals(1280 to 720, resolveFrameAspectSize(0, 0, 1280, 720))
+        assertEquals(1920 to 1080, resolveFrameAspectSize(0, 0, 0, 0))
+
+        val (cx, cy) = clampRemotePan(2000f, 1100f, 1920, 1080, zoom = 1f, panX = 5000f, panY = -5000f, fillScreen = false)
+        assertEquals(0f, cx, 0.001f)
+        assertEquals(0f, cy, 0.001f)
     }
 }

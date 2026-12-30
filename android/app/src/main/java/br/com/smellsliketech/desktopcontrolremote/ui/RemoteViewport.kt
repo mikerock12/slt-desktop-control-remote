@@ -19,6 +19,49 @@ data class RemoteDisplayRect(
     }
 }
 
+internal fun resolveFrameAspectSize(
+    screenWidth: Int,
+    screenHeight: Int,
+    imageWidth: Int,
+    imageHeight: Int
+): Pair<Int, Int> {
+    if (screenWidth > 0 && screenHeight > 0) {
+        return screenWidth to screenHeight
+    }
+    if (imageWidth > 0 && imageHeight > 0) {
+        return imageWidth to imageHeight
+    }
+    return 1920 to 1080
+}
+
+internal fun clampRemotePan(
+    viewWidth: Float,
+    viewHeight: Float,
+    imageWidth: Int,
+    imageHeight: Int,
+    zoom: Float,
+    panX: Float,
+    panY: Float,
+    fillScreen: Boolean
+): Pair<Float, Float> {
+    if (viewWidth <= 0f || viewHeight <= 0f || imageWidth <= 0 || imageHeight <= 0) {
+        return 0f to 0f
+    }
+    val imgW = imageWidth.toFloat()
+    val imgH = imageHeight.toFloat()
+    val scale = if (fillScreen) {
+        maxOf(viewWidth / imgW, viewHeight / imgH)
+    } else {
+        minOf(viewWidth / imgW, viewHeight / imgH)
+    }
+    val effectiveZoom = zoom.coerceIn(1f, 5f)
+    val scaledW = imgW * scale * effectiveZoom
+    val scaledH = imgH * scale * effectiveZoom
+    val maxPanX = ((scaledW - viewWidth) / 2f).coerceAtLeast(0f)
+    val maxPanY = ((scaledH - viewHeight) / 2f).coerceAtLeast(0f)
+    return panX.coerceIn(-maxPanX, maxPanX) to panY.coerceIn(-maxPanY, maxPanY)
+}
+
 internal fun computeRemoteDisplayRect(
     viewWidth: Float,
     viewHeight: Float,

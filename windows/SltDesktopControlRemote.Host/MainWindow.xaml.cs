@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         _input = new WindowsInputInjector(_capturer);
 
         PcNameValueText.Text = Environment.MachineName;
+        SubtitleVersionText.Text = $"Rede local criptografada · ECDH + AES-256-GCM · v{AppUpdateChecker.CurrentVersion}";
         LoadNetworkInterfaces();
         UpdatePasswordValidationUi(string.Empty);
         AddLog("Pronto. Crie uma senha de 12 caracteres para iniciar o servidor LAN.");
@@ -63,13 +64,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        PortTextBox.Text = _settings.Port.ToString();
+        var startupPortSelection = PortSelector.SelectAvailablePort(
+            _settings.Port,
+            allowCustomPort: _settings.UseCustomPort);
+        PortTextBox.Text = startupPortSelection.Port.ToString();
+        AddLog(startupPortSelection.Reason);
+
         var savedPassword = _settings.LoadPassword();
         if (PasswordPolicy.Validate(savedPassword ?? string.Empty).IsValid)
         {
             SetPasswordText(savedPassword!);
             AddLog("Senha protegida recuperada. Iniciando o servidor com a mesma senha.");
-            StartServerInternal();
+            StartServerInternal(isManualStart: false);
         }
     }
 
@@ -240,7 +246,7 @@ public partial class MainWindow : Window
     {
         if (_server is null)
         {
-            StartServerInternal();
+            StartServerInternal(isManualStart: true);
         }
         else
         {
@@ -248,7 +254,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void StartServerInternal()
+    private void StartServerInternal(bool isManualStart = false)
     {
         var pwd = CurrentPassword;
         var validation = PasswordPolicy.Validate(pwd);
@@ -258,10 +264,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!int.TryParse(PortTextBox.Text.Trim(), out var port) || port < 1024 || port > 65535)
+        if (!int.TryParse(PortTextBox.Text.Trim(), out var requestedPort) || requestedPort < 1024 || requestedPort > 65535)
         {
-            port = ProtocolConstants.DefaultPort;
-            PortTextBox.Text = port.ToString();
+            requestedPort = ProtocolConstants.DefaultPort;
+        }
+
+        var portSelection = PortSelector.SelectAvailablePort(
+            requestedPort,
+            allowCustomPort: isManualStart || _settings.UseCustomPort);
+        var port = portSelection.Port;
+        PortTextBox.Text = port.ToString();
+        if (portSelection.ChangedFromPreferred)
+        {
+            AddLog(portSelection.Reason);
         }
 
         try
@@ -286,6 +301,14 @@ public partial class MainWindow : Window
             if (_previewScreenshotPath is null)
             {
                 _settings.Port = actualPort;
+                if (isManualStart)
+                {
+                    _settings.UseCustomPort = actualPort != ProtocolConstants.DefaultPort && !portSelection.ChangedFromPreferred;
+                }
+                else if (actualPort == ProtocolConstants.DefaultPort)
+                {
+                    _settings.UseCustomPort = false;
+                }
                 _settings.SavePassword(pwd);
                 if (savedIdentity is null)
                 {
